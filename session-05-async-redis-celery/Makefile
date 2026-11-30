@@ -110,3 +110,20 @@ demo-async:
 
 pubsub-consumer:
 	uv run python -m app.events.pubsub_consumer
+
+.PHONY: celery-worker-flaky demo-notification bench-assign
+
+# S5-09: worker whose notification jobs fail their first N attempts (retry demo)
+FAIL_N ?= 2
+celery-worker-flaky:
+	NOTIFICATION_FAIL_FIRST_N=$(FAIL_N) uv run celery -A app.worker.celery_app worker --loglevel=INFO
+
+# S5-09 demo driver: MODE=assign|wait|redeliver|queue (see docs/s5-09-assignment-notification.md)
+MODE ?= assign
+COUNT ?= 3
+demo-notification:
+	MODE=$(MODE) COUNT=$(COUNT) uv run python -m scripts.demo_assignment_notification
+
+# S5-09: POST /tasks/{id}/assign latency against a running API
+bench-assign:
+	uv run python -m scripts.bench_assign_latency

@@ -296,9 +296,11 @@ async def update_task_status(
     status_code=status.HTTP_200_OK,
     summary="Atomically assign task",
     description=(
-        "Executes a 5-step transaction-safe task assignment flow: updates assignee/status, "
-        "records assignment history, records status history, writes an activity log, "
-        "and creates a notification. If any step fails, the entire transaction rolls back. "
+        "Executes a 4-step transaction-safe task assignment flow: updates assignee/status, "
+        "records assignment history, records status history, and writes an activity log. "
+        "If any step fails, the entire transaction rolls back. After the commit, the "
+        "assignee notification is queued as a retrying background job "
+        "(`notification_queued`); it appears under GET /tasks/{task_id}/notifications. "
         "Managers of the project and admins only; the caller is recorded as the assigner "
         "and the assignee must belong to the project."
     ),
@@ -314,10 +316,10 @@ async def assign_task(
         description="Simulate a mid-transaction failure for rollback testing",
     ),
     simulate_failure_step: int = Query(
-        default=5,
+        default=4,
         ge=1,
-        le=5,
-        description="Step at which to inject failure (1: task, 2: assign_hist, 3: status_hist, 4: activity, 5: notification)",
+        le=4,
+        description="Step at which to inject failure (1: task, 2: assign_hist, 3: status_hist, 4: activity)",
     ),
 ) -> TaskAssignResponse:
     """POST /tasks/{task_id}/assign - Transaction-safe task assignment."""
@@ -327,7 +329,7 @@ async def assign_task(
             assignment_history,
             status_history,
             activity_log,
-            notification,
+            notification_queued,
         ) = await TaskService.assign_task(
             db,
             task_id,
@@ -344,7 +346,7 @@ async def assign_task(
         assignment_history,
         status_history,
         activity_log,
-        notification,
+        notification_queued,
     )
 
 

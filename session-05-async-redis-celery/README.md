@@ -27,7 +27,7 @@ Redis healthcheck to pass. Stop any earlier session stack that uses ports
 ## Overview
 
 Session 3 shifts focus deep into the database layer of the TaskFlow application to address production-level database concerns:
-- **Transaction-Safe Task Operations**: Atomic single-transaction boundary covering task updates, assignment history, status history, activity logging, and notifications with full rollback safety.
+- **Transaction-Safe Task Operations**: Atomic single-transaction boundary covering task updates, assignment history, status history, and activity logging with full rollback safety. (Since S5-09 the assignee notification is written after commit by a retrying Celery job; see `docs/s5-09-assignment-notification.md`.)
 - **Alembic Migrations**: Safe, reproducible database migrations and schema evolution.
 - **Query Optimization**: EXPLAIN ANALYZE inspection and composite indexing to eliminate slow queries.
 - **ORM Query Efficiency**: Eliminating N+1 queries and controlling lazy vs eager loading behavior.

@@ -1,0 +1,15 @@
+tests/test_projects.py ...                                               [ 67%]
+tests/test_raw_import_normalization.py ...                               [ 68%]
+tests/test_task_assignment.py .............                              [ 72%]
+tests/test_tasks.py ........                                             [ 75%]
+tests/test_users.py ...                                                  [ 76%]
+tests/unit/test_celery_app.py .......                                    [ 78%]
+tests/unit/test_pubsub_consumer.py ...                                   [ 79%]
+tests/unit/test_redis_lifecycle.py ....                                  [ 81%]
+tests/unit/test_task_due_date_schemas.py ...........                     [ 84%]
+tests/unit/test_task_due_date_service.py ....                            [ 86%]
+tests/unit/test_task_events.py ..............                            [ 90%]
+tests/unit/test_task_status_service.py ........                          [ 93%]
+tests/unit/test_task_status_workflow.py ...................              [100%]
+
+============================= 297 passed in 38.55s =============================

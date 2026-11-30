@@ -1,5 +1,7 @@
 # Demo 01 — Transaction-Safe Task Assignment & DB Constraints
 
+> **Changed in Session 5 (S5-09):** the notification is no longer written inside the assignment transaction. The transaction now has 4 steps; after commit, a retrying Celery job writes exactly one notification per assignment. See [s5-09-assignment-notification.md](../../docs/s5-09-assignment-notification.md).
+
 ## Loom Video
 
 *Loom Video Link*: https://www.loom.com/share/49bb0495d67346afb8fb86f624862b5f

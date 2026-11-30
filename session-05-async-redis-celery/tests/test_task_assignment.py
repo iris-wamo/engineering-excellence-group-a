@@ -15,6 +15,10 @@ from app.models.notification import Notification
 from app.models.task import Task, TaskStatus
 from app.models.task_assignment_history import TaskAssignmentHistory
 from app.models.task_status_history import TaskStatusHistory
+from app.services.notification_service import (
+    DeliveryOutcome,
+    deliver_assignment_notification,
+)
 from tests.auth_helpers import (
     add_project_member,
     admin_headers,
@@ -34,6 +38,14 @@ async def test_session():
     )
     async with session_factory() as session:
         yield session
+    await engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def worker_session_factory():
+    """Session factory on the test DB, standing in for the worker's own."""
+    engine = create_async_engine(settings.test_database_url, echo=False)
+    yield sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
     await engine.dispose()
 
 
@@ -111,10 +123,17 @@ async def _create_task(
 
 
 @pytest.mark.asyncio
-async def test_assign_task_success_all_5_records_created(
-    client: AsyncClient, test_session: AsyncSession
+async def test_assign_task_success_commits_4_records_and_queues_notification(
+    client: AsyncClient,
+    test_session: AsyncSession,
+    worker_session_factory,
+    enqueued_notifications: list,
 ):
-    """Test full atomic task assignment flow creates all 5 related records."""
+    """The 4 transactional records commit; the notification is queued, not written.
+
+    Running the queued job afterwards produces exactly one notification linked
+    to the assignment-history row.
+    """
     assigner_id = await _create_user(client, "Lead Dev")
     assignee_id = await _create_user(client, "Backend Dev")
     project_id = await _create_project(client, assigner_id)
@@ -163,11 +182,11 @@ async def test_assign_task_success_all_5_records_created(
         == "Assigned for Sprint 3 critical path"
     )
 
-    # Verify notification in response
-    assert data["notification"]["recipient_id"] == assignee_id
-    assert data["notification"]["task_id"] == task_id
-    assert data["notification"]["is_read"] is False
-    assert "Implement Transaction Safety" in data["notification"]["message"]
+    # Notification is queued after commit, not part of the response anymore
+    assert "notification" not in data
+    assert data["notification_queued"] is True
+    history_id = uuid.UUID(data["assignment_history"]["id"])
+    assert enqueued_notifications == [history_id]
 
     # Verify database state directly via independent session
     task_uuid = uuid.UUID(task_id)
@@ -221,18 +240,26 @@ async def test_assign_task_success_all_5_records_created(
     assert len(activities) == 1
     assert activities[0].action == "task.assigned"
 
-    # Direct query for notification
-    notifications = (
-        (
-            await test_session.execute(
-                select(Notification).where(Notification.task_id == task_uuid)
-            )
+    # The request itself no longer writes a notification
+    async def _notifications() -> list[Notification]:
+        test_session.expire_all()
+        rows = await test_session.execute(
+            select(Notification).where(Notification.task_id == task_uuid)
         )
-        .scalars()
-        .all()
-    )
+        return list(rows.scalars().all())
+
+    assert await _notifications() == []
+
+    # The queued job writes it (what the Celery worker runs)
+    result = await deliver_assignment_notification(worker_session_factory, history_id)
+    assert result.outcome is DeliveryOutcome.CREATED
+
+    notifications = await _notifications()
     assert len(notifications) == 1
     assert notifications[0].recipient_id == uuid.UUID(assignee_id)
+    assert notifications[0].assignment_history_id == history_id
+    assert notifications[0].is_read is False
+    assert "Implement Transaction Safety" in notifications[0].message
 
 
 @pytest.mark.asyncio
@@ -346,19 +373,22 @@ async def test_assign_task_assignee_must_belong_to_project(client: AsyncClient):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("fail_step", [1, 2, 3, 4, 5])
+@pytest.mark.parametrize("fail_step", [1, 2, 3, 4])
 async def test_assign_task_atomic_rollback_guarantee_on_failure(
-    client: AsyncClient, test_session: AsyncSession, fail_step: int
+    client: AsyncClient,
+    test_session: AsyncSession,
+    fail_step: int,
+    enqueued_notifications: list,
 ):
     """
     CRITICAL TRANSACTION SAFETY TEST:
-    Prove that if any step in the 5-step assignment flow fails (steps 1 through 5),
+    Prove that if any step in the 4-step assignment flow fails (steps 1 through 4),
     the entire transaction is rolled back:
     - Task assignee remains unmodified.
     - Zero assignment history rows added.
     - Zero status history rows added.
     - Zero activity log rows added.
-    - Zero notification rows added.
+    - Zero notification rows added, and no notification job queued.
     """
     lead_id = await _create_user(client, "Lead")
     dev_id = await _create_user(client, "Dev")
@@ -466,10 +496,13 @@ async def test_assign_task_atomic_rollback_guarantee_on_failure(
     ).scalar_one()
     assert notification_count_after == notification_count_before
 
+    # 8. Rolled-back assignment queues no notification job
+    assert enqueued_notifications == []
+
 
 @pytest.mark.asyncio
 async def test_get_task_history_activity_and_notifications_endpoints(
-    client: AsyncClient,
+    client: AsyncClient, worker_session_factory, enqueued_notifications: list
 ):
     """Test GET endpoints for audit history, activities, and notifications."""
     lead_id = await _create_user(client, "Lead")
@@ -515,8 +548,107 @@ async def test_get_task_history_activity_and_notifications_endpoints(
     assert len(act_data) == 2
     assert act_data[0]["action"] == "task.assigned"
 
+    # Notifications arrive via the queued jobs, one per assignment
+    assert len(enqueued_notifications) == 2
+    notif_resp = await client.get(f"/tasks/{task_id}/notifications")
+    assert notif_resp.json() == []
+    for history_id in enqueued_notifications:
+        await deliver_assignment_notification(worker_session_factory, history_id)
+
     # GET /tasks/{task_id}/notifications
     notif_resp = await client.get(f"/tasks/{task_id}/notifications")
     assert notif_resp.status_code == 200
     notif_data = notif_resp.json()
     assert len(notif_data) == 2
+    assert {n["assignment_history_id"] for n in notif_data} == {
+        str(h) for h in enqueued_notifications
+    }
+    assert {n["recipient_id"] for n in notif_data} == {dev_a_id, dev_b_id}
+
+
+@pytest.mark.asyncio
+async def test_assign_task_succeeds_when_notification_cannot_be_queued(
+    client: AsyncClient, test_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+):
+    """Broker down: the committed assignment still returns 200, flagged not queued.
+
+    Before S5-09 a notification failure rolled back the whole assignment.
+    """
+    import app.services.task_service as task_service
+
+    async def _broker_down(_history_id):
+        return False
+
+    monkeypatch.setattr(task_service, "enqueue_assignment_notification", _broker_down)
+
+    lead_id = await _create_user(client, "Lead")
+    dev_id = await _create_user(client, "Dev")
+    project_id = await _create_project(client, lead_id)
+    task_id = await _create_task(client, project_id)
+    await add_project_member(client, project_id, dev_id)
+
+    response = await client.post(
+        f"/tasks/{task_id}/assign",
+        json={"assignee_id": dev_id},
+        headers=bearer(lead_id),
+    )
+    assert response.status_code == 200
+    assert response.json()["notification_queued"] is False
+
+    db_task = (
+        await test_session.execute(select(Task).where(Task.id == uuid.UUID(task_id)))
+    ).scalar_one()
+    assert db_task.assigned_to == uuid.UUID(dev_id)
+
+
+@pytest.mark.asyncio
+async def test_assign_task_notification_failure_step_no_longer_exists(
+    client: AsyncClient,
+):
+    """Step 5 (notification) left the transaction, so it can't be injected."""
+    lead_id = await _create_user(client, "Lead")
+    dev_id = await _create_user(client, "Dev")
+    project_id = await _create_project(client, lead_id)
+    task_id = await _create_task(client, project_id)
+    await add_project_member(client, project_id, dev_id)
+
+    response = await client.post(
+        f"/tasks/{task_id}/assign?simulate_failure=true&simulate_failure_step=5",
+        json={"assignee_id": dev_id},
+        headers=bearer(lead_id),
+    )
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_notification_is_queued_only_after_commit(
+    client: AsyncClient, worker_session_factory, monkeypatch: pytest.MonkeyPatch
+):
+    """When the job is queued, a separate connection (the worker) already sees
+    the committed assignment row, so the job can never race the commit."""
+    import app.services.task_service as task_service
+
+    seen: list[bool] = []
+
+    async def _check_committed(history_id):
+        async with worker_session_factory() as other:
+            seen.append(await other.get(TaskAssignmentHistory, history_id) is not None)
+        return True
+
+    monkeypatch.setattr(
+        task_service, "enqueue_assignment_notification", _check_committed
+    )
+
+    lead_id = await _create_user(client, "Lead")
+    dev_id = await _create_user(client, "Dev")
+    project_id = await _create_project(client, lead_id)
+    task_id = await _create_task(client, project_id)
+    await add_project_member(client, project_id, dev_id)
+
+    response = await client.post(
+        f"/tasks/{task_id}/assign",
+        json={"assignee_id": dev_id},
+        headers=bearer(lead_id),
+    )
+    assert response.status_code == 200
+    assert seen == [True]

@@ -48,6 +48,7 @@ from app.schemas.task import (
     TaskStatusValue,
     TaskUpdate,
 )
+from app.worker.dispatch import enqueue_assignment_notification
 from app.workflows.task_status_workflow import TaskStatusWorkflow
 
 # API uses lowercase REST values; DB enums stay UPPERCASE (existing migrations).
@@ -134,6 +135,7 @@ def to_notification_response(notification: Notification) -> NotificationResponse
         id=notification.id,
         recipient_id=notification.recipient_id,
         task_id=notification.task_id,
+        assignment_history_id=notification.assignment_history_id,
         type=notification.type,
         message=notification.message,
         is_read=notification.is_read,
@@ -146,7 +148,7 @@ def to_task_assign_response(
     assignment_history: TaskAssignmentHistory,
     status_history: TaskStatusHistory | None,
     activity_log: ActivityLog,
-    notification: Notification,
+    notification_queued: bool,
 ) -> TaskAssignResponse:
     """Map all transaction-safe assignment entities to the composite response shape."""
     return TaskAssignResponse(
@@ -156,7 +158,7 @@ def to_task_assign_response(
         if status_history
         else None,
         activity_log=to_activity_log_response(activity_log),
-        notification=to_notification_response(notification),
+        notification_queued=notification_queued,
         message="Task assigned successfully within atomic transaction boundary",
     )
 
@@ -405,21 +407,26 @@ class TaskService:
         TaskAssignmentHistory,
         TaskStatusHistory | None,
         ActivityLog,
-        Notification,
+        bool,
     ]:
-        """Execute a 5-step atomic task assignment within a single transaction boundary.
+        """Execute a 4-step atomic task assignment, then queue the notification.
 
         Steps performed atomically:
         1. Update task assignee and optional new status.
         2. Insert TaskAssignmentHistory (records previous -> new assignee).
         3. Insert TaskStatusHistory (if status transition occurred).
         4. Insert ActivityLog (records actor, action, and JSON audit details).
-        5. Insert Notification (alerts the new assignee).
+
+        After the commit, ``send_assignment_notification`` is queued for the
+        assignment-history id (S5-09). The Celery job writes the notification
+        and retries transient failures, so a notification problem can no longer
+        roll back or slow down the assignment. The last tuple element says
+        whether the job was queued.
 
         Database write operations are delegated to the Repository layer.
         The Service layer controls the transaction boundary (commit/rollback).
         If any error occurs or simulate_failure is enabled, the transaction is rolled back,
-        ensuring zero partial writes.
+        ensuring zero partial writes and no queued notification.
 
         Authorization: only a manager of the task's project or an admin may
         assign (members 403, outsiders 404). The assignee must belong to the
@@ -532,21 +539,6 @@ class TaskService:
                     "Simulated failure at Step 4 (Activity Log)"
                 )
 
-            # Step 5: Stage notification record via NotificationRepository
-            notification = NotificationRepository.stage_create(
-                db,
-                recipient_id=payload.assignee_id,
-                task_id=task.id,
-                type="task_assignment",
-                message=f"You have been assigned to task '{task.title}' by {assigned_by_user.name}.",
-                created_at=now,
-            )
-
-            if simulate_failure and simulate_failure_step == 5:
-                raise SimulatedAssignmentFailureError(
-                    "Simulated failure at Step 5 (Notification Dispatch)"
-                )
-
             # Atomically commit all staged records in transaction boundary
             await db.commit()
             await db.refresh(task)
@@ -554,7 +546,6 @@ class TaskService:
             if status_history:
                 await db.refresh(status_history)
             await db.refresh(activity_log)
-            await db.refresh(notification)
 
             # committed; publishing never raises, so it can't trigger the rollback below
             await publish_task_event(
@@ -575,12 +566,18 @@ class TaskService:
                 )
             )
 
+            # Committed: queue the notification job. Never raises, so it
+            # can't trigger the rollback below.
+            notification_queued = await enqueue_assignment_notification(
+                assignment_history.id
+            )
+
             return (
                 task,
                 assignment_history,
                 status_history,
                 activity_log,
-                notification,
+                notification_queued,
             )
 
         except Exception:
