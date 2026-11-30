@@ -157,6 +157,7 @@ class NotificationResponse(BaseModel):
     id: UUID
     recipient_id: UUID
     task_id: UUID
+    assignment_history_id: UUID | None = None
     type: str
     message: str
     is_read: bool
@@ -164,11 +165,17 @@ class NotificationResponse(BaseModel):
 
 
 class TaskAssignResponse(BaseModel):
-    """DTO for an atomic task assignment result."""
+    """DTO for an atomic task assignment result.
+
+    The notification is no longer part of the transaction (S5-09): a Celery job
+    writes it after the response. ``notification_queued`` says whether that job
+    reached the broker; read the notification later from
+    ``GET /tasks/{id}/notifications``.
+    """
 
     task: TaskResponse
     assignment_history: TaskAssignmentHistoryResponse
     status_history: TaskStatusHistoryResponse | None = None
     activity_log: ActivityLogResponse
-    notification: NotificationResponse
+    notification_queued: bool
     message: str = "Task assigned successfully within atomic transaction boundary"
