@@ -110,3 +110,9 @@ demo-async:
 
 pubsub-consumer:
 	uv run python -m app.events.pubsub_consumer
+
+.PHONY: stream-consumer
+
+# CRASH=1 exits after processing one message without acking it
+stream-consumer:
+	uv run python -m app.events.stream_consumer $(if $(CRASH),--crash-before-ack,)
