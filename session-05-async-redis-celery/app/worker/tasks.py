@@ -2,21 +2,27 @@
 
 from __future__ import annotations
 
+import time
+from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from celery import Task
 from celery.utils.log import get_task_logger
 from pydantic import BaseModel, ValidationError
+from redis import Redis
+from redis.exceptions import RedisError
 from sqlalchemy import text
 from sqlalchemy.exc import InterfaceError, OperationalError
 
 from app.core.config import settings
+from app.core.locks import RedisLock
 from app.services.notification_service import (
     PermanentNotificationError,
     TransientNotificationError,
     deliver_assignment_notification,
 )
+from app.services.reminder_service import ReminderConfig, run_unread_reminders
 from app.worker.celery_app import celery_app
 from app.worker.db import WorkerSessionLocal, run_async
 
@@ -140,3 +146,109 @@ def _result(
         "attempts": attempt,
         **extra,
     }
+
+
+# ---------------------------------------------------------------------------
+# S5-10: periodic unread-notification reminders (scheduled by Celery Beat)
+# ---------------------------------------------------------------------------
+
+UNREAD_REMINDERS_LOCK_NAME = "unread_reminders"  # key: taskflow:lock:unread_reminders
+
+
+def _utcnow() -> datetime:
+    """Naive UTC, matching the notification table. Patched in tests."""
+    return datetime.now(UTC).replace(tzinfo=None)
+
+
+def lock_redis_client() -> Redis:
+    """Sync client for the lock (app Redis DB, short timeouts). Patched in tests."""
+    return Redis.from_url(
+        settings.REDIS_URL,
+        decode_responses=True,
+        socket_connect_timeout=2,
+        socket_timeout=2,
+    )
+
+
+@celery_app.task(name="taskflow.send_unread_reminders")
+def send_unread_reminders() -> dict[str, Any]:
+    """Remind users about notifications unread for longer than the threshold.
+
+    Overlap-safe: only the run holding ``taskflow:lock:unread_reminders``
+    works; any other run logs the skip and returns. No autoretry: Beat runs
+    the job again next interval, and the work is idempotent anyway.
+    """
+    run_id = uuid4().hex[:8]
+    client = lock_redis_client()
+    try:
+        lock = RedisLock(
+            client,
+            UNREAD_REMINDERS_LOCK_NAME,
+            settings.UNREAD_REMINDER_LOCK_TTL_SECONDS,
+        )
+        try:
+            acquired = lock.acquire()
+        except RedisError as exc:
+            # Fail closed: without the lock we can't rule out an overlapping
+            # run. The DB constraint would still prevent duplicates, but the
+            # next tick is a cheaper, safer retry.
+            logger.error(
+                "unread_reminders run_id=%s event=skipped reason=lock_unavailable "
+                "key=%s error=%r",
+                run_id,
+                lock.key,
+                exc,
+            )
+            return {"status": "skipped", "reason": "lock_unavailable", "run_id": run_id}
+        if not acquired:
+            logger.info(
+                "unread_reminders run_id=%s event=skipped reason=lock_held key=%s",
+                run_id,
+                lock.key,
+            )
+            return {"status": "skipped", "reason": "lock_held", "run_id": run_id}
+
+        logger.info(
+            "unread_reminders run_id=%s event=started key=%s ttl=%ss",
+            run_id,
+            lock.key,
+            lock.ttl_seconds,
+        )
+        started = time.perf_counter()
+        try:
+            summary = run_async(
+                run_unread_reminders(
+                    WorkerSessionLocal,
+                    now=_utcnow(),
+                    config=ReminderConfig.from_settings(),
+                )
+            )
+        finally:
+            if not lock.release():
+                logger.warning(
+                    "unread_reminders run_id=%s event=lock_not_released key=%s "
+                    "(expired or Redis unreachable)",
+                    run_id,
+                    lock.key,
+                )
+        duration_ms = round((time.perf_counter() - started) * 1000, 1)
+        logger.info(
+            "unread_reminders run_id=%s event=completed candidates=%d sent=%d "
+            "duplicates=%d failed=%d batches=%d window_start=%s duration_ms=%s",
+            run_id,
+            summary.candidates,
+            summary.sent,
+            summary.duplicates,
+            summary.failed,
+            summary.batches,
+            summary.window_start.isoformat(),
+            duration_ms,
+        )
+        return {
+            "status": "completed",
+            "run_id": run_id,
+            "duration_ms": duration_ms,
+            **summary.as_dict(),
+        }
+    finally:
+        client.close()

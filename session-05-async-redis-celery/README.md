@@ -2,6 +2,12 @@
 
 Engineering Excellence Program — TaskFlow Backend MVP focusing on database correctness, transactions, schema migrations, and query performance.
 
+## Session 5: Background jobs (S5-08 to S5-10)
+
+- **Celery worker** (S5-08): `make celery-worker`, see [docs/s5-08-celery.md](docs/s5-08-celery.md).
+- **Assignment notification job** (S5-09): retrying, idempotent, see [docs/s5-09-assignment-notification.md](docs/s5-09-assignment-notification.md).
+- **Unread reminders on Celery Beat** (S5-10): `make celery-beat` (run exactly one), Redis overlap lock, one reminder per user per window, see [docs/s5-10-unread-reminders.md](docs/s5-10-unread-reminders.md).
+
 ## Session 5: Redis foundation (S5-01)
 
 Session 5 builds on the Session 4 app. Redis is available to later caching,

@@ -49,6 +49,32 @@ class NotificationRepository:
         return result.scalar_one_or_none()
 
     @staticmethod
+    async def insert_user_notification(
+        db: AsyncSession,
+        *,
+        recipient_id: UUID,
+        type: str,
+        message: str,
+        created_at: datetime,
+    ) -> UUID:
+        """Insert a notification not tied to a task (task_id NULL). No commit."""
+        stmt = (
+            pg_insert(Notification)
+            .values(
+                id=uuid4(),
+                recipient_id=recipient_id,
+                task_id=None,
+                type=type,
+                message=message,
+                is_read=False,
+                created_at=created_at,
+            )
+            .returning(Notification.id)
+        )
+        result = await db.execute(stmt)
+        return result.scalar_one()
+
+    @staticmethod
     async def get_by_assignment_history_id(
         db: AsyncSession, assignment_history_id: UUID
     ) -> Notification | None:
