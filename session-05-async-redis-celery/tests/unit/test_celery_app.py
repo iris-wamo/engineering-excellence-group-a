@@ -57,3 +57,12 @@ def test_run_async_drives_a_coroutine_from_sync_code():
     assert run_async(answer()) == 42
     # A second call gets a fresh event loop and still works.
     assert run_async(answer()) == 42
+
+
+def test_beat_schedules_unread_reminders_from_settings():
+    entry = celery_app.conf.beat_schedule["send-unread-reminders"]
+    assert entry["task"] == "taskflow.send_unread_reminders"
+    assert entry["task"] in celery_app.tasks
+    assert entry["schedule"] == settings.UNREAD_REMINDER_INTERVAL_SECONDS
+    # Stale ticks expire instead of piling up while workers are down
+    assert entry["options"]["expires"] == settings.UNREAD_REMINDER_INTERVAL_SECONDS

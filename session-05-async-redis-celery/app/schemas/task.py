@@ -156,7 +156,7 @@ class NotificationResponse(BaseModel):
 
     id: UUID
     recipient_id: UUID
-    task_id: UUID
+    task_id: UUID | None = None
     assignment_history_id: UUID | None = None
     type: str
     message: str

@@ -77,7 +77,7 @@ docker-test:
 	docker compose --profile test run --rm test
 
 docker-logs:
-	docker compose logs -f api postgres redis celery-worker
+	docker compose logs -f api postgres redis celery-worker celery-beat
 
 docker-migrate:
 	docker compose exec api uv run alembic upgrade head
@@ -127,3 +127,14 @@ demo-notification:
 # S5-09: POST /tasks/{id}/assign latency against a running API
 bench-assign:
 	uv run python -m scripts.bench_assign_latency
+
+.PHONY: celery-beat demo-reminders
+
+# S5-10: the scheduler. Run exactly one (see docs/s5-10-unread-reminders.md).
+celery-beat:
+	uv run celery -A app.worker.celery_app beat --loglevel=INFO --schedule=/tmp/taskflow-celerybeat-schedule
+
+# S5-10 demo driver: STEP=seed|status|hold-lock|trigger (see the doc)
+STEP ?= status
+demo-reminders:
+	MODE=$(STEP) uv run python -m scripts.demo_unread_reminders

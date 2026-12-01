@@ -2,6 +2,8 @@
 
 Start a worker with:
     celery -A app.worker.celery_app worker --loglevel=INFO
+and the (single) scheduler with:
+    celery -A app.worker.celery_app beat --loglevel=INFO
 """
 
 from celery import Celery
@@ -35,4 +37,15 @@ celery_app.conf.update(
     timezone="UTC",
     enable_utc=True,
     broker_connection_retry_on_startup=True,
+    # Celery Beat (S5-10). Run exactly ONE beat process: each beat enqueues
+    # every entry on its own, so two beats double every run.
+    beat_schedule={
+        "send-unread-reminders": {
+            "task": "taskflow.send_unread_reminders",
+            "schedule": settings.UNREAD_REMINDER_INTERVAL_SECONDS,
+            # If workers are down, stale ticks expire instead of piling up and
+            # all running back to back when a worker returns.
+            "options": {"expires": settings.UNREAD_REMINDER_INTERVAL_SECONDS},
+        },
+    },
 )

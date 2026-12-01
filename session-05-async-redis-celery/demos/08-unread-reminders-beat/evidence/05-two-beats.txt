@@ -1,0 +1,13 @@
+[13:41:23] started a SECOND beat
+--- beat 1 sends ---
+2026-12-01 13:41:04,698
+2026-12-01 13:42:04,702
+2026-12-01 13:43:04,708
+--- beat 2 sends ---
+2026-12-01 13:42:23,680
+2026-12-01 13:43:23,692
+--- worker: every tick now runs twice ---
+13:42:04,796 run_id=022492c8 event=completed candidates=0 sent=0 duplicates=0 failed=0 batches=0 window_start=2026-12-01T08:40:00 duration_ms=65.4
+13:42:23,725 run_id=19454818 event=completed candidates=0 sent=0 duplicates=0 failed=0 batches=0 window_start=2026-12-01T08:40:00 duration_ms=27.9
+13:43:04,770 run_id=5bac38fb event=completed candidates=0 sent=0 duplicates=0 failed=0 batches=0 window_start=2026-12-01T08:40:00 duration_ms=45.7
+13:43:23,766 run_id=46347826 event=completed candidates=0 sent=0 duplicates=0 failed=0 batches=0 window_start=2026-12-01T08:40:00 duration_ms=54.0
