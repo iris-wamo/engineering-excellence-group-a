@@ -12,7 +12,11 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.events import publisher
-from app.events.publisher import TASK_EVENTS_CHANNEL, publish_task_event
+from app.events.publisher import (
+    TASK_EVENTS_CHANNEL,
+    TASK_EVENTS_STREAM,
+    publish_task_event,
+)
 from app.events.schemas import TaskEvent, TaskEventType
 from app.models.task import TaskStatus
 from app.schemas.task import TaskAssignRequest, TaskStatusUpdate, TaskStatusValue
@@ -220,7 +224,9 @@ async def test_assign_rollback_emits_nothing(events, assign_repos, step):
 async def test_publish_failure_does_not_fail_the_request(
     status_repos, monkeypatch, caplog
 ):
-    broken = SimpleNamespace(publish=AsyncMock(side_effect=ConnectionError("down")))
+    broken = SimpleNamespace(
+        xadd=AsyncMock(side_effect=ConnectionError("down")), publish=AsyncMock()
+    )
     monkeypatch.setattr(publisher, "_redis", broken)
     task = _task(TaskStatus.TODO)
     status_repos(task)
@@ -236,7 +242,7 @@ async def test_publish_failure_does_not_fail_the_request(
 
 @pytest.mark.asyncio
 async def test_publisher_sends_json_to_channel(monkeypatch):
-    redis = SimpleNamespace(publish=AsyncMock())
+    redis = SimpleNamespace(xadd=AsyncMock(), publish=AsyncMock())
     monkeypatch.setattr(publisher, "_redis", redis)
     event = TaskEvent(
         type=TaskEventType.ASSIGNED,
@@ -253,6 +259,10 @@ async def test_publisher_sends_json_to_channel(monkeypatch):
     assert body["version"] == 1
     assert body["event_id"] == str(event.event_id)
     assert set(body["data"]) == {"from_status", "to_status", "assignee_id"}
+    stream, fields = redis.xadd.await_args.args
+    assert stream == TASK_EVENTS_STREAM
+    assert fields == {"event": payload}
+    assert redis.xadd.await_args.kwargs == {"maxlen": 10_000, "approximate": True}
 
 
 @pytest.mark.asyncio
