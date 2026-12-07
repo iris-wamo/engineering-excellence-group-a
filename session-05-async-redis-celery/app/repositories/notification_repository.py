@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from datetime import datetime
-from uuid import UUID
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.notification import Notification
@@ -13,52 +14,51 @@ class NotificationRepository:
     """Repository handling database operations for the Notification entity."""
 
     @staticmethod
-    def stage_create(
+    async def insert_for_assignment_if_absent(
         db: AsyncSession,
         *,
+        assignment_history_id: UUID,
         recipient_id: UUID,
         task_id: UUID,
-        type: str,
         message: str,
-        created_at: datetime,
-        is_read: bool = False,
-    ) -> Notification:
-        """Stage a new Notification record in session without committing."""
-        record = Notification(
-            recipient_id=recipient_id,
-            task_id=task_id,
-            type=type,
-            message=message,
-            is_read=is_read,
-            created_at=created_at,
+        type: str = "task_assignment",
+    ) -> UUID | None:
+        """Insert the notification for an assignment unless one already exists.
+
+        ``ON CONFLICT DO NOTHING`` on the unique ``assignment_history_id`` makes
+        this safe under concurrent or repeated delivery: the database, not a
+        lookup, decides. Returns the new id, or ``None`` when a notification for
+        this assignment already existed. Does not commit.
+        """
+        stmt = (
+            pg_insert(Notification)
+            .values(
+                id=uuid4(),
+                assignment_history_id=assignment_history_id,
+                recipient_id=recipient_id,
+                task_id=task_id,
+                type=type,
+                message=message,
+                is_read=False,
+                created_at=datetime.now(UTC).replace(tzinfo=None),
+            )
+            .on_conflict_do_nothing(constraint="uq_notification_assignment_history_id")
+            .returning(Notification.id)
         )
-        db.add(record)
-        return record
+        result = await db.execute(stmt)
+        return result.scalar_one_or_none()
 
     @staticmethod
-    async def create(
-        db: AsyncSession,
-        *,
-        recipient_id: UUID,
-        task_id: UUID,
-        type: str,
-        message: str,
-        created_at: datetime | None = None,
-        is_read: bool = False,
-    ) -> Notification:
-        """Create and commit a new Notification record."""
-        record = Notification(
-            recipient_id=recipient_id,
-            task_id=task_id,
-            type=type,
-            message=message,
-            is_read=is_read,
-            created_at=created_at,
+    async def get_by_assignment_history_id(
+        db: AsyncSession, assignment_history_id: UUID
+    ) -> Notification | None:
+        """Fetch the notification written for one assignment, if any."""
+        result = await db.execute(
+            select(Notification).where(
+                Notification.assignment_history_id == assignment_history_id
+            )
         )
-        db.add(record)
-        await db.commit()
-        await db.refresh(record)
-        return record
+        return result.scalar_one_or_none()
 
     @staticmethod
     async def get_by_id(db: AsyncSession, notification_id: UUID) -> Notification | None:

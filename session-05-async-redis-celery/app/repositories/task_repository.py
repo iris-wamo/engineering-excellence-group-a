@@ -240,6 +240,13 @@ class TaskRepository:
         return list(result.scalars().all())
 
     @staticmethod
+    async def get_assignment_history_by_id(
+        db: AsyncSession, history_id: UUID
+    ) -> TaskAssignmentHistory | None:
+        """Fetch one assignment history entry by primary key."""
+        return await db.get(TaskAssignmentHistory, history_id)
+
+    @staticmethod
     async def get_status_history(
         db: AsyncSession, task_id: UUID
     ) -> list[TaskStatusHistory]:
