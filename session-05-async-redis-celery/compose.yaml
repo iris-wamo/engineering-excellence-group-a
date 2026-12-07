@@ -10,6 +10,8 @@ services:
       - POSTGRES_PORT=5432
       - MONGO_URI=mongodb://mongodb:27017
       - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/1
+      - CELERY_RESULT_BACKEND=redis://redis:6379/2
       - RUN_MIGRATIONS=true
     depends_on:
       postgres:
@@ -34,7 +36,7 @@ services:
     command:
       [
         "uv", "run", "celery", "-A", "app.worker.celery_app",
-        "worker", "--loglevel=INFO", "--concurrency=2",
+        "worker", "--loglevel=INFO", "--concurrency=2", "--events",
       ]
     # Warm shutdown waits for in-flight tasks; match the hard task time limit.
     stop_grace_period: 60s
@@ -65,6 +67,32 @@ services:
         "uv", "run", "celery", "-A", "app.worker.celery_app",
         "beat", "--loglevel=INFO", "--schedule=/tmp/celerybeat-schedule",
       ]
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  # Flower receives Celery events; it does not depend on the worker so it can
+  # remain available while the worker is stopped for the queue-backlog demo.
+  flower:
+    build: .
+    env_file:
+      - .env
+    environment:
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=5432
+      - MONGO_URI=mongodb://mongodb:27017
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/1
+      - CELERY_RESULT_BACKEND=redis://redis:6379/2
+      - RUN_MIGRATIONS=false
+    command:
+      [
+        "uv", "run", "celery", "-A", "app.worker.celery_app", "flower",
+        "--address=0.0.0.0", "--port=5555",
+        "--basic_auth=${FLOWER_BASIC_AUTH:?Set FLOWER_BASIC_AUTH in .env}",
+      ]
+    ports:
+      - "127.0.0.1:5555:5555"
     depends_on:
       redis:
         condition: service_healthy

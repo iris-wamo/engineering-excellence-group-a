@@ -30,6 +30,9 @@ celery_app.conf.update(
     task_reject_on_worker_lost=True,
     # Reserve one message per process at a time so long tasks don't hoard work.
     worker_prefetch_multiplier=1,
+    # Publish task-sent and worker lifecycle events for Flower's live task view.
+    task_send_sent_event=True,
+    worker_send_task_events=True,
     # Soft limit raises SoftTimeLimitExceeded for cleanup; hard limit kills the process.
     task_time_limit=settings.CELERY_TASK_TIME_LIMIT,
     task_soft_time_limit=settings.CELERY_TASK_SOFT_TIME_LIMIT,

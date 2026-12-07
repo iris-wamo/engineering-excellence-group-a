@@ -29,6 +29,8 @@ def test_delivery_and_time_limit_settings():
     assert conf.task_acks_late is True
     assert conf.task_reject_on_worker_lost is True
     assert conf.worker_prefetch_multiplier == 1
+    assert conf.task_send_sent_event is True
+    assert conf.worker_send_task_events is True
     assert conf.task_time_limit == settings.CELERY_TASK_TIME_LIMIT
     assert conf.task_soft_time_limit == settings.CELERY_TASK_SOFT_TIME_LIMIT
     assert conf.task_soft_time_limit < conf.task_time_limit

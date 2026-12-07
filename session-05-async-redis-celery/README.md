@@ -7,6 +7,7 @@ Engineering Excellence Program — TaskFlow Backend MVP focusing on database cor
 - **Celery worker** (S5-08): `make celery-worker`, see [docs/s5-08-celery.md](docs/s5-08-celery.md).
 - **Assignment notification job** (S5-09): retrying, idempotent, see [docs/s5-09-assignment-notification.md](docs/s5-09-assignment-notification.md).
 - **Unread reminders on Celery Beat** (S5-10): `make celery-beat` (run exactly one), Redis overlap lock, one reminder per user per window, see [docs/s5-10-unread-reminders.md](docs/s5-10-unread-reminders.md).
+- **Flower monitoring dashboard** (S5-11): `make flower`, see [docs/session-05/celery.md](docs/session-05/celery.md).
 
 ## Session 5: Redis foundation (S5-01)
 
