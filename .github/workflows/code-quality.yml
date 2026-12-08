@@ -19,6 +19,8 @@ concurrency:
 
 env:
   SESSION_DIR: session-06-websockets-cicd-observability
+  # Pinned tool versions: bump deliberately in a PR, never float.
+  UV_VERSION: "0.13.13"
 
 jobs:
   quality:
@@ -29,11 +31,12 @@ jobs:
       run:
         working-directory: ${{ env.SESSION_DIR }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           working-directory: ${{ env.SESSION_DIR }}
+          version: ${{ env.UV_VERSION }}
           enable-cache: true
           cache-dependency-glob: ${{ env.SESSION_DIR }}/uv.lock
 

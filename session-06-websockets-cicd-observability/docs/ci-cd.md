@@ -1,0 +1,129 @@
+# CI quality gate (S6-01)
+
+Every pull request into `dev` or `main` must pass the same checks before it can
+merge. This page lists the checks, where their failures show up, and how the
+pipeline stays reproducible. The release side (Docker image, staging, rollback)
+is covered separately in S6-02 and S6-03.
+
+## The gate at a glance
+
+| Workflow file | Job (required check name) | What it catches |
+| --- | --- | --- |
+| `code-quality.yml` | **Lint, format & type check** | Ruff lint errors, unformatted code, mypy type errors in `app/` |
+| `tests.yml` | **Pytest** | Failing unit tests, failing integration/API tests against real Postgres, Redis and MongoDB, broken migrations |
+| `security.yml` | **Secret scan** | Credentials committed in the PR's commits (TruffleHog) |
+| `security.yml` | **Bandit (SAST)** | Medium/high severity insecure code patterns in `app/` |
+| `security.yml` | **Dependency audit** | Known CVEs in the locked runtime dependencies (pip-audit) |
+
+All three workflows run on `pull_request` and `push` to `dev` and `main`, and can
+be started by hand (`workflow_dispatch`). `security.yml` also runs every Monday
+at 06:00 UTC, so a CVE published after a merge is still caught. Each workflow
+points at the session folder through one `SESSION_DIR` variable.
+
+## What each check does
+
+### Lint, format & type check
+1. `uv sync --frozen` installs exactly what `uv.lock` says. If `pyproject.toml`
+   and `uv.lock` disagree, this step fails instead of resolving new versions.
+2. `ruff check --output-format=github .` lints. Errors are shown inline on the
+   PR's "Files changed" tab.
+3. `ruff format --check .` fails if any file is not formatted. CI never rewrites
+   code; run `make format` locally.
+4. `mypy app` type-checks the application package.
+
+These mirror the pre-commit hooks in `.pre-commit-config.yaml`, so a commit
+that passes the hooks locally passes this job.
+
+### Pytest
+The job starts three service containers (Postgres, MongoDB, Redis) with health
+checks, waits until they are healthy, then:
+
+1. `uv sync --frozen`
+2. `alembic upgrade head` against the test database, so a broken migration fails
+   the gate before any test runs.
+3. **Unit tests**: `pytest tests/unit`
+4. **Integration and API tests**: `pytest --ignore=tests/unit` (everything else:
+   `tests/integration`, `tests/auth` and the API tests in `tests/`)
+
+The two test steps are separate so the checks page shows which layer broke.
+They are still one job, so the required check is a single **Pytest** entry.
+
+**Missing services fail, they don't skip.** Locally, tests that need Redis skip
+with "Redis is not running" so the suite still runs without Docker. CI sets
+`TESTS_REQUIRE_SERVICES=1`, and a hook in `tests/conftest.py` turns those skips
+into failures. Without this, a broken Redis container would skip 18+ tests and
+the gate would stay green.
+
+### Secret scan
+TruffleHog scans the commits in the push or PR (full history is fetched so it
+can diff) and reports verified and unverified-but-possible secrets. If it fires:
+rotate the credential first, then remove it from the branch. Deleting it in a
+later commit does not remove it from history.
+
+### Bandit (SAST)
+`bandit -r app -ll` reports medium and high severity findings only. A justified
+false positive is silenced on that line with `# nosec <TEST_ID>` plus a comment
+explaining why, never by lowering the threshold.
+
+### Dependency audit
+`uv export --frozen --no-dev` writes the locked runtime dependencies, then
+`pip-audit --strict` checks them against the PyPI advisory database.
+`taskflow-shared` is excluded because it is a GitHub tarball, not a PyPI
+package, so it has no advisory data. Fix a finding by bumping the package in
+`pyproject.toml`, running `uv lock`, and committing the new `uv.lock`.
+
+## Where failures show up
+
+- **PR page → Checks section**: each required check shows pass/fail. The merge
+  button stays disabled until all five pass and the review rule is met.
+- **Actions tab → the run → the job → the failing step**: full logs. Because
+  each tool is its own step (e.g. "Ruff format check", "Unit tests"), the red
+  step name usually tells you the cause before you open the log.
+- **Files changed tab**: ruff lint errors are annotated on the exact line.
+- **Run locally first**: `make quality` (lint, format check, mypy, tests) and
+  `make precommit` run the same tools before you push.
+
+## Reproducible builds: locking, pinning and caching
+
+The aim: the same commit gives the same result today and next month.
+
+| What | How it is fixed in place |
+| --- | --- |
+| Python dependencies | `uv.lock` plus `uv sync --frozen` / `uv export --frozen`. CI never resolves versions. |
+| uv itself | `UV_VERSION` in each workflow's `env`, passed to `setup-uv`. |
+| Bandit and pip-audit | `BANDIT_VERSION` and `PIP_AUDIT_VERSION` in `security.yml`, run as `uvx bandit==…`. |
+| GitHub Actions | Pinned to a full commit SHA with the version in a comment, e.g. `actions/checkout@3d3c42e… # v7.0.1`. A tag can be moved to different code; a SHA cannot. |
+| Service images | Exact patch tags (`postgres:16.16-alpine3.25`, `redis:7.4.12-alpine`, `mongo:7.0.48`), the same tags as `compose.yaml`, so CI and local Docker run the same versions. |
+
+**Caching.** Every `setup-uv` step has `enable-cache: true` keyed on
+`uv.lock`. Downloaded packages are reused between runs and the cache is thrown
+away whenever the lockfile changes, so caching speeds builds up without ever
+changing what gets installed.
+
+**Bumping a pin.** Change the version in one PR on its own (for an action:
+look up the new tag's commit SHA and update the SHA and the comment together).
+The PR runs the full gate against the new version before anyone depends on it.
+
+## Branch protection
+
+`dev` is protected by the `protect-dev` repository ruleset:
+
+- Pull request required, with **2 approving reviews** and all review threads resolved.
+- Required status checks: **Lint, format & type check**, **Pytest**,
+  **Secret scan**, **Bandit (SAST)**, **Dependency audit**.
+- **Signed commits** required (set up SSH or GPG signing before your first push).
+- Force pushes and branch deletion blocked.
+
+`main` must have the same required checks so the end-of-session release PR
+(`dev` → `main`) cannot merge while anything is red.
+
+<!-- Screenshot of the ruleset settings page goes here, e.g.
+![protect-dev ruleset](images/ci-cd-branch-protection.png) -->
+
+## Working with the gate
+
+- Branch from the latest `dev`; one ticket per branch.
+- Keep work for Session 6 inside `session-06-websockets-cicd-observability/`.
+  Changes to `.github/workflows/` go through the CI/CD owner.
+- If a required check is red, fix it on the branch and push again. Do not
+  ask an admin to bypass the ruleset: a bypassed gate is not a gate.

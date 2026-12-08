@@ -23,6 +23,10 @@ concurrency:
 
 env:
   SESSION_DIR: session-06-websockets-cicd-observability
+  # Pinned tool versions: bump deliberately in a PR, never float.
+  UV_VERSION: "0.13.13"
+  BANDIT_VERSION: "1.9.4"
+  PIP_AUDIT_VERSION: "2.10.1"
 
 jobs:
   secrets:
@@ -32,12 +36,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       - name: TruffleHog
-        uses: trufflesecurity/trufflehog@v3.99.8
+        uses: trufflesecurity/trufflehog@ea68ca03c865c5f324e86e849ced20ed3cf9dbbb # v3.99.8
         with:
           extra_args: --results=verified,unknown
 
@@ -49,15 +53,18 @@ jobs:
       run:
         working-directory: ${{ env.SESSION_DIR }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           working-directory: ${{ env.SESSION_DIR }}
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: ${{ env.SESSION_DIR }}/uv.lock
 
       # -ll: report medium and high severity only.
       - name: Bandit
-        run: uvx bandit -r app -ll
+        run: uvx bandit==${{ env.BANDIT_VERSION }} -r app -ll
 
   dependencies:
     name: Dependency audit
@@ -67,11 +74,14 @@ jobs:
       run:
         working-directory: ${{ env.SESSION_DIR }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           working-directory: ${{ env.SESSION_DIR }}
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: ${{ env.SESSION_DIR }}/uv.lock
 
       # taskflow-shared is a GitHub tarball (not on PyPI), so it has no
       # advisory data and is excluded from the audit.
@@ -81,4 +91,4 @@ jobs:
           --no-emit-package taskflow-shared -o requirements-audit.txt
 
       - name: pip-audit
-        run: uvx pip-audit -r requirements-audit.txt --no-deps --disable-pip --strict
+        run: uvx pip-audit==${{ env.PIP_AUDIT_VERSION }} -r requirements-audit.txt --no-deps --disable-pip --strict

@@ -5,12 +5,33 @@ Settings require JWT_SECRET_KEY; give the test run a fixed one before any
 """
 
 import os
+from collections.abc import Generator
+from typing import Any
 
 import pytest
 
 os.environ.setdefault(
     "JWT_SECRET_KEY", "test-only-jwt-secret-key-not-for-production-use-0123456789"
 )
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport() -> Generator[None, Any, None]:
+    """In CI, a missing backing service is a failure, not a skip.
+
+    Locally, tests that need Redis skip with "... is not running" so the suite
+    still runs without Docker. CI sets TESTS_REQUIRE_SERVICES=1: there, a broken
+    service container must turn the gate red instead of silently skipping.
+    """
+    outcome = yield
+    report = outcome.get_result()
+    if not report.skipped or os.environ.get("TESTS_REQUIRE_SERVICES") != "1":
+        return
+    longrepr = report.longrepr
+    reason = longrepr[2] if isinstance(longrepr, tuple) else str(longrepr)
+    if "is not running" in reason:
+        report.outcome = "failed"
+        report.longrepr = f"Required service unavailable in CI: {reason}"
 
 
 @pytest.fixture(autouse=True)
