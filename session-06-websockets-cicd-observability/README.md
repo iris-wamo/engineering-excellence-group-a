@@ -18,6 +18,8 @@ and adds real-time updates, a release pipeline and production-style observabilit
 | [#65](https://github.com/iris-wamo/engineering-excellence-group-a/issues/65) S6-08 Tracing, Grafana dashboard, alerts and SLOs | Observability | Faiza |
 | [#66](https://github.com/iris-wamo/engineering-excellence-group-a/issues/66) S6-09 Redis-unavailable incident simulation and summary | Observability | Faiza |
 
+CI quality gate (checks, pinning, branch protection): [docs/ci-cd.md](docs/ci-cd.md).
+
 Each ticket adds its own section and docs link below as it lands. The sections
 that follow describe the Session 5 baseline this session builds on.
 

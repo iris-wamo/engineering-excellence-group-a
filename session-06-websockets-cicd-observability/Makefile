@@ -1,4 +1,4 @@
-.PHONY: install hooks lint lint-fix format typecheck type-check test pre-commit precommit run migrate quality docker-up docker-down docker-test docker-logs docker-migrate redis-cli seed-rbac create-admin celery-worker celery-ping flower
+.PHONY: install hooks lint lint-fix format typecheck type-check test pre-commit precommit run migrate quality up down docker-up docker-down docker-test docker-logs docker-migrate redis-cli seed-rbac create-admin celery-worker celery-ping flower
 
 install:
 	uv sync
@@ -72,6 +72,11 @@ docker-up:
 
 docker-down:
 	docker compose down
+
+# Short aliases used in the Session 6 docs.
+up: docker-up
+
+down: docker-down
 
 docker-test:
 	docker compose --profile test run --rm test
