@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from pydantic import ValidationError
 
 from app.events import publisher
 from app.events.publisher import (
@@ -17,7 +18,7 @@ from app.events.publisher import (
     TASK_EVENTS_STREAM,
     publish_task_event,
 )
-from app.events.schemas import TaskEvent, TaskEventType
+from app.events.schemas import TaskEvent, TaskEventData, TaskEventType
 from app.models.task import TaskStatus
 from app.schemas.task import TaskAssignRequest, TaskStatusUpdate, TaskStatusValue
 from app.services import task_service
@@ -119,7 +120,10 @@ async def test_status_change_emits_event_after_commit(events, status_repos):
     status_repos(task)
 
     await TaskService.update_task_status(
-        _db(calls), task.id, TaskStatusUpdate(status=TaskStatusValue.IN_PROGRESS), actor
+        _db(calls),
+        task.id,
+        TaskStatusUpdate(status=TaskStatusValue.IN_PROGRESS, comment="Starting now"),
+        actor,
     )
 
     assert calls == ["commit", "publish"]
@@ -133,6 +137,7 @@ async def test_status_change_emits_event_after_commit(events, status_repos):
     assert event.data.from_status == "todo"
     assert event.data.to_status == "in_progress"
     assert event.data.assignee_id is None
+    assert event.data.comment == "Starting now"
 
 
 @pytest.mark.asyncio
@@ -283,7 +288,12 @@ async def test_publisher_sends_json_to_channel(monkeypatch):
     assert body["type"] == "task.assigned"
     assert body["version"] == 1
     assert body["event_id"] == str(event.event_id)
-    assert set(body["data"]) == {"from_status", "to_status", "assignee_id"}
+    assert set(body["data"]) == {
+        "from_status",
+        "to_status",
+        "assignee_id",
+        "comment",
+    }
     stream, fields = redis.xadd.await_args.args
     assert stream == TASK_EVENTS_STREAM
     assert fields == {"event": payload}
@@ -316,3 +326,45 @@ def test_event_defaults():
     assert a.version == 1
     assert a.occurred_at.tzinfo is UTC
     assert TaskEvent.model_validate_json(a.model_dump_json()) == a
+
+
+def test_event_contract_names_and_comment_payload():
+    event = TaskEvent(
+        type=TaskEventType.STATUS_CHANGED,
+        actor_id=uuid.uuid4(),
+        task_id=uuid.uuid4(),
+        project_id=uuid.uuid4(),
+        data=TaskEventData(
+            from_status="todo",
+            to_status="in_progress",
+            comment="Starting now",
+        ),
+    )
+
+    assert {event_type.value for event_type in TaskEventType} == {
+        "task.assigned",
+        "task.status_changed",
+    }
+    assert event.model_dump(mode="json")["data"]["comment"] == "Starting now"
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"version": 2},
+        {"occurred_at": "2026-12-09T00:00:00"},
+        {"type": "task.commented"},
+        {"unexpected": True},
+    ],
+)
+def test_event_contract_rejects_invalid_envelopes(overrides):
+    payload = {
+        "type": "task.status_changed",
+        "actor_id": str(uuid.uuid4()),
+        "task_id": str(uuid.uuid4()),
+        "project_id": str(uuid.uuid4()),
+    }
+    payload.update(overrides)
+
+    with pytest.raises(ValidationError):
+        TaskEvent.model_validate(payload)

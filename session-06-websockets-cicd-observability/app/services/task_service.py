@@ -355,15 +355,19 @@ class TaskService:
             )
 
             # 3. Activity log (staged, not committed)
+            activity_details: dict[str, Any] = {
+                "previous_status": prev_status.value,
+                "new_status": target_status.value,
+            }
+            if payload.comment:
+                activity_details["comment"] = payload.comment
+
             ActivityLogRepository.stage_create(
                 db,
                 task_id=task.id,
                 actor_id=actor_id,
                 action="task.status_changed",
-                details={
-                    "previous_status": prev_status.value,
-                    "new_status": target_status.value,
-                },
+                details=activity_details,
                 created_at=now,
             )
 
@@ -388,6 +392,7 @@ class TaskService:
                 data=TaskEventData(
                     from_status=_STATUS_TO_API[prev_status],
                     to_status=_STATUS_TO_API[target_status],
+                    comment=payload.comment,
                 ),
             )
         )
@@ -562,6 +567,7 @@ class TaskService:
                         to_status=_STATUS_TO_API[target_status]
                         if status_changed
                         else None,
+                        comment=payload.comment,
                     ),
                 )
             )
