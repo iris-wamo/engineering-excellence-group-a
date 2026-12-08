@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from taskflow_shared.config import BaseAppConfig
 
 
@@ -21,6 +21,26 @@ class Settings(BaseAppConfig):
     CELERY_RESULT_BACKEND: str = "redis://localhost:6379/2"
     CELERY_TASK_TIME_LIMIT: int = Field(60, ge=1)
     CELERY_TASK_SOFT_TIME_LIMIT: int = Field(50, ge=1)
+
+    # Assignment notification job (S5-09). Fail the first N attempts of every
+    # job with a transient error so retries are reproducible. 0 = disabled.
+    NOTIFICATION_FAIL_FIRST_N: int = Field(0, ge=0)
+
+    # Unread-notification reminders (S5-10), run by Celery Beat.
+    # How often Beat enqueues the job (hourly; 60 for the demo).
+    UNREAD_REMINDER_INTERVAL_SECONDS: float = Field(3600, ge=1)
+    # A notification qualifies once it has been unread for longer than this.
+    UNREAD_REMINDER_THRESHOLD_SECONDS: int = Field(86400, ge=1)
+    # At most one reminder per user per window (fixed, epoch-aligned buckets).
+    UNREAD_REMINDER_WINDOW_SECONDS: int = Field(86400, ge=60)
+    # Ignore notifications older than this: bounds the scan and avoids
+    # reminding about long-abandoned items.
+    UNREAD_REMINDER_MAX_AGE_SECONDS: int = Field(30 * 86400, ge=1)
+    # Users handled per query page (keyset pagination).
+    UNREAD_REMINDER_BATCH_SIZE: int = Field(500, ge=1, le=10_000)
+    # Overlap lock TTL. Must outlive the hard task time limit, so a running
+    # job never loses its lock; a crashed run frees it after the TTL.
+    UNREAD_REMINDER_LOCK_TTL_SECONDS: int = Field(300, ge=1)
 
     # JWT authentication (access tokens only, no refresh tokens)
     JWT_SECRET_KEY: str = Field(..., min_length=32)
@@ -88,6 +108,24 @@ class Settings(BaseAppConfig):
             )
 
         return f"postgresql+asyncpg://{user}:{password}@{host}:{port}/taskflow_test"
+
+    @model_validator(mode="after")
+    def _check_reminder_settings(self) -> Settings:
+        if self.UNREAD_REMINDER_LOCK_TTL_SECONDS <= self.CELERY_TASK_TIME_LIMIT:
+            raise ValueError(
+                "UNREAD_REMINDER_LOCK_TTL_SECONDS must be greater than "
+                "CELERY_TASK_TIME_LIMIT, or the lock can expire while a run is "
+                "still active and a second run would overlap it"
+            )
+        if (
+            self.UNREAD_REMINDER_MAX_AGE_SECONDS
+            <= self.UNREAD_REMINDER_THRESHOLD_SECONDS
+        ):
+            raise ValueError(
+                "UNREAD_REMINDER_MAX_AGE_SECONDS must be greater than "
+                "UNREAD_REMINDER_THRESHOLD_SECONDS, or nothing can qualify"
+            )
+        return self
 
     @property
     def test_database_url(self) -> str:

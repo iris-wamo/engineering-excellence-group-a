@@ -29,6 +29,8 @@ def test_delivery_and_time_limit_settings():
     assert conf.task_acks_late is True
     assert conf.task_reject_on_worker_lost is True
     assert conf.worker_prefetch_multiplier == 1
+    assert conf.task_send_sent_event is True
+    assert conf.worker_send_task_events is True
     assert conf.task_time_limit == settings.CELERY_TASK_TIME_LIMIT
     assert conf.task_soft_time_limit == settings.CELERY_TASK_SOFT_TIME_LIMIT
     assert conf.task_soft_time_limit < conf.task_time_limit
@@ -57,3 +59,12 @@ def test_run_async_drives_a_coroutine_from_sync_code():
     assert run_async(answer()) == 42
     # A second call gets a fresh event loop and still works.
     assert run_async(answer()) == 42
+
+
+def test_beat_schedules_unread_reminders_from_settings():
+    entry = celery_app.conf.beat_schedule["send-unread-reminders"]
+    assert entry["task"] == "taskflow.send_unread_reminders"
+    assert entry["task"] in celery_app.tasks
+    assert entry["schedule"] == settings.UNREAD_REMINDER_INTERVAL_SECONDS
+    # Stale ticks expire instead of piling up while workers are down
+    assert entry["options"]["expires"] == settings.UNREAD_REMINDER_INTERVAL_SECONDS

@@ -4,7 +4,16 @@ import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import UUID, Boolean, DateTime, ForeignKey, String
+from sqlalchemy import (
+    UUID,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Index,
+    String,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -16,6 +25,22 @@ if TYPE_CHECKING:
 
 class Notification(Base):
     __tablename__ = "notification"
+    # One notification per assignment: a redelivered Celery job cannot insert a
+    # second row (S5-09). NULLs are distinct, so other notification types are
+    # unaffected.
+    __table_args__ = (
+        UniqueConstraint(
+            "assignment_history_id", name="uq_notification_assignment_history_id"
+        ),
+        # Unread-reminder scan (S5-10): only unread rows, grouped by recipient,
+        # filtered by age.
+        Index(
+            "ix_notification_unread_recipient_created",
+            "recipient_id",
+            "created_at",
+            postgresql_where=text("is_read = false"),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
@@ -23,8 +48,14 @@ class Notification(Base):
     recipient_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("user.id", ondelete="CASCADE"), nullable=False
     )
-    task_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("task.id", ondelete="CASCADE"), nullable=False
+    # NULL for user-level notifications such as unread reminders (S5-10).
+    task_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("task.id", ondelete="CASCADE"), nullable=True
+    )
+    assignment_history_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("task_assignment_history.id", ondelete="CASCADE"),
+        nullable=True,
     )
     type: Mapped[str] = mapped_column(String(255), nullable=False)
     message: Mapped[str] = mapped_column(String(1000), nullable=False)
@@ -40,7 +71,7 @@ class Notification(Base):
         "User",
         foreign_keys=[recipient_id],
     )
-    task: Mapped[Task] = relationship(
+    task: Mapped[Task | None] = relationship(
         "Task",
         back_populates="notifications",
     )

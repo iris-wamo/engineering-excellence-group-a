@@ -96,12 +96,18 @@ def assign_repos(monkeypatch):
         )
         for owner, name in (
             (task_service.TaskRepository, "stage_task_assignment"),
-            (task_service.TaskRepository, "add_assignment_history"),
             (task_service.TaskRepository, "add_status_history"),
             (task_service.ActivityLogRepository, "stage_create"),
-            (task_service.NotificationRepository, "stage_create"),
         ):
             monkeypatch.setattr(owner, name, lambda *a, **k: object())  # noqa: ARG005
+        monkeypatch.setattr(
+            task_service.TaskRepository,
+            "add_assignment_history",
+            lambda *a, **k: SimpleNamespace(id=history_id),  # noqa: ARG005
+        )
+
+    history_id = uuid.uuid4()
+    patch.history_id = history_id  # type: ignore[attr-defined]
 
     return patch
 
@@ -160,17 +166,35 @@ async def test_status_change_rollback_emits_nothing(events, status_repos):
     assert sent == []
 
 
+@pytest.fixture
+def enqueue_calls(events, monkeypatch):
+    """Record notification enqueues in the same call log as commit/publish."""
+    _sent, calls = events
+    queued: list[uuid.UUID] = []
+
+    async def fake_enqueue(history_id):
+        calls.append("enqueue")
+        queued.append(history_id)
+        return True
+
+    monkeypatch.setattr(task_service, "enqueue_assignment_notification", fake_enqueue)
+    return queued
+
+
 @pytest.mark.asyncio
-async def test_assign_emits_event_after_commit(events, assign_repos):
+async def test_assign_emits_event_after_commit(events, assign_repos, enqueue_calls):
     sent, calls = events
     task, actor, assignee = _task(TaskStatus.TODO), _actor(), uuid.uuid4()
     assign_repos(task)
 
-    await TaskService.assign_task(
+    *_, queued_flag = await TaskService.assign_task(
         _db(calls), task.id, TaskAssignRequest(assignee_id=assignee), actor
     )
 
-    assert calls == ["commit", "publish"]
+    # The notification job is queued only after the commit (S5-09)
+    assert calls == ["commit", "publish", "enqueue"]
+    assert enqueue_calls == [assign_repos.history_id]
+    assert queued_flag is True
     [event] = sent
     assert event.type == TaskEventType.ASSIGNED
     assert event.actor_id == actor.id
@@ -199,8 +223,8 @@ async def test_assign_with_status_change_includes_statuses(events, assign_repos)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("step", [1, 2, 3, 4, 5])
-async def test_assign_rollback_emits_nothing(events, assign_repos, step):
+@pytest.mark.parametrize("step", [1, 2, 3, 4])
+async def test_assign_rollback_emits_nothing(events, assign_repos, enqueue_calls, step):
     sent, calls = events
     task = _task(TaskStatus.TODO)
     assign_repos(task)
@@ -218,6 +242,7 @@ async def test_assign_rollback_emits_nothing(events, assign_repos, step):
     db.rollback.assert_awaited_once()
     assert calls == []
     assert sent == []
+    assert enqueue_calls == []
 
 
 @pytest.mark.asyncio

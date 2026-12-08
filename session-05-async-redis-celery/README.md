@@ -2,6 +2,13 @@
 
 Engineering Excellence Program — TaskFlow Backend MVP focusing on database correctness, transactions, schema migrations, and query performance.
 
+## Session 5: Background jobs (S5-08 to S5-10)
+
+- **Celery worker** (S5-08): `make celery-worker`, see [docs/s5-08-celery.md](docs/s5-08-celery.md).
+- **Assignment notification job** (S5-09): retrying, idempotent, see [docs/s5-09-assignment-notification.md](docs/s5-09-assignment-notification.md).
+- **Unread reminders on Celery Beat** (S5-10): `make celery-beat` (run exactly one), Redis overlap lock, one reminder per user per window, see [docs/s5-10-unread-reminders.md](docs/s5-10-unread-reminders.md).
+- **Flower monitoring dashboard** (S5-11): `make flower`, see [docs/session-05/celery.md](docs/session-05/celery.md).
+
 ## Session 5: Redis foundation (S5-01)
 
 Session 5 builds on the Session 4 app. Redis is available to later caching,
@@ -27,7 +34,7 @@ Redis healthcheck to pass. Stop any earlier session stack that uses ports
 ## Overview
 
 Session 3 shifts focus deep into the database layer of the TaskFlow application to address production-level database concerns:
-- **Transaction-Safe Task Operations**: Atomic single-transaction boundary covering task updates, assignment history, status history, activity logging, and notifications with full rollback safety.
+- **Transaction-Safe Task Operations**: Atomic single-transaction boundary covering task updates, assignment history, status history, and activity logging with full rollback safety. (Since S5-09 the assignee notification is written after commit by a retrying Celery job; see `docs/s5-09-assignment-notification.md`.)
 - **Alembic Migrations**: Safe, reproducible database migrations and schema evolution.
 - **Query Optimization**: EXPLAIN ANALYZE inspection and composite indexing to eliminate slow queries.
 - **ORM Query Efficiency**: Eliminating N+1 queries and controlling lazy vs eager loading behavior.

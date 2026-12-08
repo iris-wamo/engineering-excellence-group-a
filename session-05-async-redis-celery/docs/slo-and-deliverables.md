@@ -1,5 +1,7 @@
 # Session 3 — DB Transactions & Migrations
 
+> **Changed in Session 5 (S5-09):** the notification is no longer written inside the assignment transaction. The transaction now has 4 steps; after commit, a retrying Celery job writes exactly one notification per assignment. See [s5-09-assignment-notification.md](s5-09-assignment-notification.md).
+
 ## Correctness SLO
 
 Task assignment should not create partial writes. If assignment fails, task assignment, assignment history, status history, activity log, and notification record should roll back together.

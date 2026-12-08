@@ -2,6 +2,8 @@
 
 Start a worker with:
     celery -A app.worker.celery_app worker --loglevel=INFO
+and the (single) scheduler with:
+    celery -A app.worker.celery_app beat --loglevel=INFO
 """
 
 from celery import Celery
@@ -28,6 +30,9 @@ celery_app.conf.update(
     task_reject_on_worker_lost=True,
     # Reserve one message per process at a time so long tasks don't hoard work.
     worker_prefetch_multiplier=1,
+    # Publish task-sent and worker lifecycle events for Flower's live task view.
+    task_send_sent_event=True,
+    worker_send_task_events=True,
     # Soft limit raises SoftTimeLimitExceeded for cleanup; hard limit kills the process.
     task_time_limit=settings.CELERY_TASK_TIME_LIMIT,
     task_soft_time_limit=settings.CELERY_TASK_SOFT_TIME_LIMIT,
@@ -35,4 +40,15 @@ celery_app.conf.update(
     timezone="UTC",
     enable_utc=True,
     broker_connection_retry_on_startup=True,
+    # Celery Beat (S5-10). Run exactly ONE beat process: each beat enqueues
+    # every entry on its own, so two beats double every run.
+    beat_schedule={
+        "send-unread-reminders": {
+            "task": "taskflow.send_unread_reminders",
+            "schedule": settings.UNREAD_REMINDER_INTERVAL_SECONDS,
+            # If workers are down, stale ticks expire instead of piling up and
+            # all running back to back when a worker returns.
+            "options": {"expires": settings.UNREAD_REMINDER_INTERVAL_SECONDS},
+        },
+    },
 )

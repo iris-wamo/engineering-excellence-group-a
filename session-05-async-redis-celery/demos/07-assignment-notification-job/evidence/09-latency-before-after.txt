@@ -1,0 +1,13 @@
+Interleaved A/B: old code (6bb5e7a, git worktree, :8766) vs new code (:8765), same DB/Redis, no worker running,
+5 rounds x 200 requests (+20 warmup) each, alternating before/after per round. Local laptop, Docker Postgres/Redis.
+
+before mean_ms  median-of-5= 12.25  runs=[12.11, 9.9, 17.44, 12.25, 15.2]
+before p50_ms   median-of-5= 11.54  runs=[11.24, 9.69, 13.24, 11.54, 12.6]
+before p95_ms   median-of-5= 18.31  runs=[15.1, 11.46, 31.82, 18.31, 25.22]
+before p99_ms   median-of-5= 26.71  runs=[26.71, 13.31, 104.25, 23.93, 30.69]
+after  mean_ms  median-of-5= 13.76  runs=[16.54, 13.76, 11.85, 11.73, 18.25]
+after  p50_ms   median-of-5= 12.71  runs=[13.46, 12.71, 10.78, 11.31, 13.41]
+after  p95_ms   median-of-5= 19.12  runs=[27.82, 19.12, 16.47, 15.39, 27.76]
+after  p99_ms   median-of-5= 32.49  runs=[94.04, 32.49, 24.93, 17.25, 106.14]
+
+Celery enqueue micro-benchmark (300 calls): .delay() p50=0.82ms p95=1.23ms; await to_thread(.delay) p50=0.88ms p95=1.16ms
