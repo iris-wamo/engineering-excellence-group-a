@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  SESSION_DIR: session-05-async-redis-celery
+  SESSION_DIR: session-06-websockets-cicd-observability
 
 jobs:
   secrets:
