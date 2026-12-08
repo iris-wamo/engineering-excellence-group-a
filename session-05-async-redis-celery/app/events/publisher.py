@@ -17,6 +17,8 @@ if not logger.handlers:
     logger.setLevel(logging.INFO)
 
 TASK_EVENTS_CHANNEL = "taskflow:events:task"
+TASK_EVENTS_STREAM = "taskflow:stream:task"
+STREAM_MAXLEN = 10_000
 PUBLISH_TIMEOUT_SECONDS = 1.0
 
 _redis: Redis | None = None
@@ -37,7 +39,15 @@ async def publish_task_event(event: TaskEvent) -> bool:
         return False
     try:
         async with asyncio.timeout(PUBLISH_TIMEOUT_SECONDS):
-            await _redis.publish(TASK_EVENTS_CHANNEL, event.model_dump_json())
+            payload = event.model_dump_json()
+            # stream: durable, for consumer groups; channel: fire-and-forget
+            await _redis.xadd(
+                TASK_EVENTS_STREAM,
+                {"event": payload},
+                maxlen=STREAM_MAXLEN,
+                approximate=True,
+            )
+            await _redis.publish(TASK_EVENTS_CHANNEL, payload)
     except Exception as exc:
         logger.warning("event %s %s not published: %r", event.type, event.event_id, exc)
         return False

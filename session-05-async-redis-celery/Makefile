@@ -114,6 +114,12 @@ demo-async:
 pubsub-consumer:
 	uv run python -m app.events.pubsub_consumer
 
+.PHONY: stream-consumer
+
+# CRASH=1 exits after processing one message without acking it
+stream-consumer:
+	uv run python -m app.events.stream_consumer $(if $(CRASH),--crash-before-ack,)
+
 .PHONY: celery-worker-flaky demo-notification bench-assign
 
 # S5-09: worker whose notification jobs fail their first N attempts (retry demo)
