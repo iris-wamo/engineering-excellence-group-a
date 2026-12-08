@@ -1,5 +1,5 @@
 # Code Quality: lint (ruff), formatting (ruff format), static typing (mypy).
-# Mirrors the pre-commit hooks in session-05-async-redis-celery, but in check-only
+# Mirrors the pre-commit hooks in session-06-websockets-cicd-observability, but in check-only
 # mode so CI never rewrites code.
 name: Code Quality
 
@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  SESSION_DIR: session-05-async-redis-celery
+  SESSION_DIR: session-06-websockets-cicd-observability
 
 jobs:
   quality:

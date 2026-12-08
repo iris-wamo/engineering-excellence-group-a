@@ -1,0 +1,150 @@
+.PHONY: install hooks lint lint-fix format typecheck type-check test pre-commit precommit run migrate quality docker-up docker-down docker-test docker-logs docker-migrate redis-cli seed-rbac create-admin celery-worker celery-ping flower
+
+install:
+	uv sync
+	$(MAKE) hooks
+
+hooks:
+	uv run pre-commit install --config .pre-commit-config.yaml --install-hooks
+
+lint:
+	uv run ruff check .
+
+lint-fix:
+	uv run ruff check --fix .
+
+format:
+	uv run ruff format .
+
+type-check:
+	uv run mypy app
+
+test:
+	uv run pytest -v
+
+precommit:
+	uv run pre-commit run --all-files
+
+run:
+	uv run uvicorn app.main:application --reload --host 0.0.0.0 --port 8000
+
+migrate:
+	uv run alembic upgrade head
+
+migrate-next:
+	uv run alembic upgrade +1
+
+migrate-previous:
+	uv run alembic downgrade -1
+
+migrate-base:
+	uv run alembic downgrade base
+
+seed:
+	uv run python -m seeds.run
+
+seed-rbac:
+	uv run python -m seeds.rbac_demo
+
+create-admin:
+	uv run python -m scripts.create_admin
+
+demo-assignment:
+	uv run python -m scripts.demo_transaction_safe_assignment
+
+demo-workflow:
+	uv run python -m scripts.demo_domain_workflow
+
+migration-test:
+	uv run alembic downgrade base
+	uv run alembic upgrade +1
+	uv run python -m seeds.run
+	uv run alembic upgrade head
+
+quality:
+	uv run ruff check .
+	uv run ruff format --check .
+	uv run mypy app
+	uv run pytest
+
+docker-up:
+	docker compose up --build
+
+docker-down:
+	docker compose down
+
+docker-test:
+	docker compose --profile test run --rm test
+
+docker-logs:
+	docker compose logs -f api postgres redis celery-worker celery-beat flower
+
+docker-migrate:
+	docker compose exec api uv run alembic upgrade head
+
+.PHONY: demo-shared test-foundations
+
+demo-shared:
+	uv run python -m scripts.demo_shared_package
+
+test-foundations:
+	uv run pytest tests/integration/test_shared_foundations.py
+
+redis-cli:
+	docker compose exec redis redis-cli
+
+celery-worker:
+	uv run celery -A app.worker.celery_app worker --loglevel=INFO
+
+celery-ping:
+	docker compose exec celery-worker uv run python -c "from app.worker.tasks import ping; print(ping.delay().get(timeout=10))"
+
+flower:
+	docker compose up --build celery-worker celery-beat flower
+
+.PHONY: demo-async
+
+N ?= 20
+DELAY ?=
+demo-async:
+	N=$(N) DELAY=$(DELAY) uv run python -m scripts.demo_async_summary
+
+.PHONY: pubsub-consumer
+
+pubsub-consumer:
+	uv run python -m app.events.pubsub_consumer
+
+.PHONY: stream-consumer
+
+# CRASH=1 exits after processing one message without acking it
+stream-consumer:
+	uv run python -m app.events.stream_consumer $(if $(CRASH),--crash-before-ack,)
+
+.PHONY: celery-worker-flaky demo-notification bench-assign
+
+# S5-09: worker whose notification jobs fail their first N attempts (retry demo)
+FAIL_N ?= 2
+celery-worker-flaky:
+	NOTIFICATION_FAIL_FIRST_N=$(FAIL_N) uv run celery -A app.worker.celery_app worker --loglevel=INFO
+
+# S5-09 demo driver: MODE=assign|wait|redeliver|queue (see docs/s5-09-assignment-notification.md)
+MODE ?= assign
+COUNT ?= 3
+WAIT ?= 0
+demo-notification:
+	MODE=$(MODE) COUNT=$(COUNT) WAIT=$(WAIT) uv run python -m scripts.demo_assignment_notification
+
+# S5-09: POST /tasks/{id}/assign latency against a running API
+bench-assign:
+	uv run python -m scripts.bench_assign_latency
+
+.PHONY: celery-beat demo-reminders
+
+# S5-10: the scheduler. Run exactly one (see docs/s5-10-unread-reminders.md).
+celery-beat:
+	uv run celery -A app.worker.celery_app beat --loglevel=INFO --schedule=/tmp/taskflow-celerybeat-schedule
+
+# S5-10 demo driver: STEP=seed|status|hold-lock|trigger (see the doc)
+STEP ?= status
+demo-reminders:
+	MODE=$(STEP) uv run python -m scripts.demo_unread_reminders
