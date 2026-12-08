@@ -44,6 +44,31 @@ services:
       redis:
         condition: service_healthy
 
+  # Celery Beat: the scheduler. It only enqueues jobs on time; workers run them.
+  # Keep exactly ONE beat: every beat process sends every scheduled entry, so a
+  # second one doubles every run (the job's Redis lock and DB constraint keep
+  # that safe, but it is wasted work). Do not scale this service.
+  celery-beat:
+    build: .
+    env_file:
+      - .env
+    environment:
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=5432
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/1
+      - CELERY_RESULT_BACKEND=redis://redis:6379/2
+      - RUN_MIGRATIONS=false
+    # Schedule state (last run times) goes to /tmp, not the image's app dir.
+    command:
+      [
+        "uv", "run", "celery", "-A", "app.worker.celery_app",
+        "beat", "--loglevel=INFO", "--schedule=/tmp/celerybeat-schedule",
+      ]
+    depends_on:
+      redis:
+        condition: service_healthy
+
   postgres:
     image: postgres:16-alpine
     environment:
