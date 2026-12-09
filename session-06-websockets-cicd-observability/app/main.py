@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import FastAPI
 from taskflow_shared.logging import RequestIDMiddleware
 
@@ -8,6 +10,15 @@ from app.api.v1.routes.tasks import router as tasks_router
 from app.api.v1.routes.users import router as users_router
 from app.api.v1.routes.websockets import router as websockets_router
 from app.core.redis import redis_lifespan
+from app.observability.logging import UvicornTokenRedactionFilter
+
+for logger_name in ("uvicorn.error", "uvicorn.access"):
+    uvicorn_logger = logging.getLogger(logger_name)
+    if not any(
+        isinstance(log_filter, UvicornTokenRedactionFilter)
+        for log_filter in uvicorn_logger.filters
+    ):
+        uvicorn_logger.addFilter(UvicornTokenRedactionFilter())
 
 app = FastAPI(
     title="TaskFlow API",

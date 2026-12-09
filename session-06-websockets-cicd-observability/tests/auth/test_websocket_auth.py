@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -17,8 +16,8 @@ from app.auth.permissions import ProjectAccess
 from app.auth.roles import ProjectRole, UserRole
 from app.auth.tokens import create_access_token
 from app.core.config import settings
-from app.events.publisher import TASK_EVENTS_CHANNEL
 from app.events.schemas import TaskEvent, TaskEventType
+from app.events.websocket_fanout import WebSocketConnectionManager
 from app.repositories.user_repository import UserRepository
 
 _ORIGIN = "https://allowed.example"
@@ -32,53 +31,6 @@ class _Session:
         return None
 
 
-class _PubSub:
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *_args):
-        return None
-
-    async def subscribe(self, channel):
-        assert channel == TASK_EVENTS_CHANNEL
-
-    async def get_message(self, *, ignore_subscribe_messages, timeout):
-        assert ignore_subscribe_messages is True
-        await asyncio.sleep(min(timeout, 0.02))
-        return None
-
-
-class _Redis:
-    def pubsub(self):
-        return _PubSub()
-
-
-class _EventPubSub(_PubSub):
-    def __init__(self, event: TaskEvent):
-        self.event = event
-        self.calls = 0
-
-    async def get_message(self, *, ignore_subscribe_messages, timeout):
-        self.calls += 1
-        if self.calls == 2:
-            return {
-                "type": "message",
-                "data": self.event.model_dump_json(),
-            }
-        return await super().get_message(
-            ignore_subscribe_messages=ignore_subscribe_messages,
-            timeout=timeout,
-        )
-
-
-class _EventRedis:
-    def __init__(self, event: TaskEvent):
-        self.event = event
-
-    def pubsub(self):
-        return _EventPubSub(self.event)
-
-
 @pytest.fixture
 def websocket_context(monkeypatch):
     user_id = uuid.uuid4()
@@ -89,7 +41,7 @@ def websocket_context(monkeypatch):
     access_checks: list[uuid.UUID] = []
     app = FastAPI()
     app.include_router(websocket_routes.router)
-    app.state.redis = _Redis()
+    app.state.websocket_manager = WebSocketConnectionManager()
     app.dependency_overrides[get_session_factory] = lambda: _Session
     monkeypatch.setattr(
         settings, "WEBSOCKET_ALLOWED_ORIGINS", "https://allowed.example"
@@ -253,7 +205,6 @@ def test_member_subscribes_and_receives_project_event(websocket_context):
         task_id=uuid.uuid4(),
         project_id=websocket_context.project_id,
     )
-    websocket_context.app.state.redis = _EventRedis(event)
     client = TestClient(websocket_context.app)
 
     with client.websocket_connect(
@@ -270,8 +221,67 @@ def test_member_subscribes_and_receives_project_event(websocket_context):
             "type": "subscribed",
             "project_id": str(websocket_context.project_id),
         }
+        socket.portal.call(
+            websocket_context.app.state.websocket_manager.broadcast, event
+        )
         assert socket.receive_json()["event_id"] == str(event.event_id)
         socket.close()
+
+
+def test_invalid_messages_return_errors_without_crashing_socket(websocket_context):
+    client = TestClient(websocket_context.app)
+
+    with client.websocket_connect(
+        _url(websocket_context.project_id, websocket_context.token),
+        headers={"origin": _ORIGIN},
+    ) as socket:
+        socket.send_text("{")
+        assert socket.receive_json()["error"]["code"] == "INVALID_MESSAGE"
+        socket.send_bytes(b'{"type":"subscribe"}')
+        assert socket.receive_json()["error"]["code"] == "INVALID_MESSAGE"
+        socket.send_json({"type": "unknown"})
+        assert socket.receive_json()["error"]["code"] == "INVALID_MESSAGE"
+        socket.send_json(
+            {
+                "type": "subscribe",
+                "project_id": str(websocket_context.project_id),
+            }
+        )
+        assert socket.receive_json()["type"] == "subscribed"
+        socket.close()
+
+
+def test_oversized_message_is_rejected(websocket_context):
+    client = TestClient(websocket_context.app)
+
+    with client.websocket_connect(
+        _url(websocket_context.project_id, websocket_context.token),
+        headers={"origin": _ORIGIN},
+    ) as socket:
+        socket.send_text("x" * (64 * 1024 + 1))
+        assert socket.receive_json()["error"]["code"] == "MESSAGE_TOO_LARGE"
+        with pytest.raises(WebSocketDisconnect) as disconnect:
+            socket.receive_text()
+
+    assert disconnect.value.code == 1009
+
+
+def test_message_rate_limit_closes_connection(websocket_context):
+    client = TestClient(websocket_context.app)
+
+    with client.websocket_connect(
+        _url(websocket_context.project_id, websocket_context.token),
+        headers={"origin": _ORIGIN},
+    ) as socket:
+        for _ in range(60):
+            socket.send_json({"type": "unknown"})
+            assert socket.receive_json()["error"]["code"] == "INVALID_MESSAGE"
+        socket.send_json({"type": "unknown"})
+        assert socket.receive_json()["error"]["code"] == "RATE_LIMITED"
+        with pytest.raises(WebSocketDisconnect) as disconnect:
+            socket.receive_text()
+
+    assert disconnect.value.code == 4429
 
 
 def test_socket_closes_when_token_expires(websocket_context):
