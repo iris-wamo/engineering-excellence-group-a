@@ -84,3 +84,5 @@ Errors are sent as a JSON message before the socket is closed:
 | `1013` | `SERVICE_UNAVAILABLE` | Redis real-time event service is unavailable |
 
 Tokens are never included in error messages or application logs.
+Uvicorn access and WebSocket logs redact the `token` query parameter. Reverse
+proxies and monitoring systems must be configured to redact it as well.
