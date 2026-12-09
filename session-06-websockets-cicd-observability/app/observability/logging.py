@@ -1,14 +1,3 @@
-import logging
-import re
+from app.core.logging_config import QueryTokenRedactionFilter
 
-_TOKEN_QUERY_PATTERN = re.compile(r"([?&]token=)[^&\s\"']*", re.IGNORECASE)
-
-
-class UvicornTokenRedactionFilter(logging.Filter):
-    def filter(self, record: logging.LogRecord) -> bool:
-        message = record.getMessage()
-        redacted_message = _TOKEN_QUERY_PATTERN.sub(r"\1[REDACTED]", message)
-        if redacted_message != message:
-            record.msg = redacted_message
-            record.args = ()
-        return True
+UvicornTokenRedactionFilter = QueryTokenRedactionFilter

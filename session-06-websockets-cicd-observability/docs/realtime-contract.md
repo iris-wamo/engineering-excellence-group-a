@@ -107,7 +107,9 @@ The API records `ws_connections`, `ws_messages_sent_total`, and
 `ws_messages_dropped_total` Prometheus metrics without user, task, or project
 labels. The S6-07 metrics endpoint exposes these process-local instruments.
 Structured connection logs include event, connection and project identifiers,
-but never tokens.
+but never tokens. Uvicorn access and WebSocket logs redact the `token` query
+parameter. Reverse proxies and monitoring systems must be configured to redact
+it as well.
 
 ## Two-instance fan-out demo
 
