@@ -20,7 +20,7 @@ concurrency:
 
 env:
   SESSION_DIR: session-06-websockets-cicd-observability
-  IMAGE_NAME: ghcr.io/iris-wamo/taskflow-api
+  IMAGE_NAME: ghcr.io/iris-wamo/taskflow-api-group-a
 
 jobs:
   image:

@@ -82,7 +82,7 @@ docker-test:
 	docker compose --profile test run --rm test
 
 # Build the API image the way CI does: tagged with the commit and the version.
-IMAGE_NAME ?= ghcr.io/iris-wamo/taskflow-api
+IMAGE_NAME ?= ghcr.io/iris-wamo/taskflow-api-group-a
 GIT_SHA = $(shell git rev-parse HEAD)
 GIT_SHORT_SHA = $(shell git rev-parse --short=7 HEAD)
 APP_VERSION = $(shell sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)
