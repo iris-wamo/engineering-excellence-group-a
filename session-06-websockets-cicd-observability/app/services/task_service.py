@@ -5,6 +5,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.exc import StaleDataError
 from taskflow_shared.pagination import PaginationParams
 
 from app.auth.permissions import (
@@ -15,6 +16,7 @@ from app.auth.permissions import (
 from app.core.exceptions import (
     AssigneeNotFoundError,
     AssigneeNotInProjectError,
+    ConcurrentTaskUpdateError,
     ForbiddenError,
     ProjectNotFoundError,
     SimulatedAssignmentFailureError,
@@ -278,7 +280,11 @@ class TaskService:
         changes = payload.model_dump(exclude_unset=True)
         if not changes:
             return task
-        return await TaskRepository.update(db, task, **changes)
+        try:
+            return await TaskRepository.update(db, task, **changes)
+        except StaleDataError as exc:
+            await db.rollback()
+            raise ConcurrentTaskUpdateError() from exc
 
     @staticmethod
     async def _ensure_can_change_status(
@@ -378,9 +384,11 @@ class TaskService:
             # All three writes succeeded -> COMMIT atomically
             await db.commit()
             committed_at = datetime.now(UTC)
-        except Exception:
+        except Exception as exc:
             # Any failure (validation-agnostic writes, flush, commit) -> undo all
             await db.rollback()
+            if isinstance(exc, StaleDataError):
+                raise ConcurrentTaskUpdateError() from exc
             raise
 
         # Transaction already committed: load the persisted row
@@ -593,8 +601,10 @@ class TaskService:
                 notification_queued,
             )
 
-        except Exception:
+        except Exception as exc:
             await db.rollback()
+            if isinstance(exc, StaleDataError):
+                raise ConcurrentTaskUpdateError() from exc
             raise
 
     @staticmethod

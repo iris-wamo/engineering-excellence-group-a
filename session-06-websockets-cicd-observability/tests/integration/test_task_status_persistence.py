@@ -27,6 +27,7 @@ from app.main import app
 from app.models.activity_log import ActivityLog
 from app.models.task import Task, TaskStatus
 from app.models.task_status_history import TaskStatusHistory
+from app.services.task_service import TaskService
 from tests.auth_helpers import (
     add_project_member,
     admin_headers,
@@ -152,6 +153,71 @@ async def test_valid_transition_updates_task_status_in_database(
     assert db_task.id == task_uuid
     assert db_task.updated_at is not None
     assert db_task.revision == 2
+
+
+@pytest.mark.asyncio
+async def test_concurrent_task_update_returns_conflict_and_rolls_back_audit(
+    client: AsyncClient,
+    test_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    owner_id = await _create_user(client)
+    project_id = await _create_project(client, owner_id)
+    task_id = await _create_task(client, project_id, owner_id)
+    task_uuid = uuid.UUID(task_id)
+
+    engine = create_async_engine(settings.test_database_url, echo=False)
+    concurrent_session_factory = sessionmaker(
+        bind=engine,
+        class_=AsyncSession,
+        expire_on_commit=False,
+    )
+    original_authorization_check = TaskService._ensure_can_change_status
+
+    async def update_task_concurrently(db, task, actor, target_status):
+        await original_authorization_check(db, task, actor, target_status)
+        async with concurrent_session_factory() as concurrent_session:
+            concurrent_task = await concurrent_session.get(Task, task_uuid)
+            assert concurrent_task is not None
+            concurrent_task.title = "Concurrent winning update"
+            await concurrent_session.commit()
+
+    monkeypatch.setattr(
+        TaskService,
+        "_ensure_can_change_status",
+        staticmethod(update_task_concurrently),
+    )
+    try:
+        response = await client.patch(
+            f"/tasks/{task_id}/status",
+            json={"status": "in_progress"},
+            headers=bearer(owner_id),
+        )
+    finally:
+        await engine.dispose()
+
+    assert response.status_code == 409
+    assert response.json()["detail"]["error"]["code"] == (
+        "TASK_CONCURRENT_MODIFICATION"
+    )
+
+    test_session.expire_all()
+    persisted_task = (
+        await test_session.execute(select(Task).where(Task.id == task_uuid))
+    ).scalar_one()
+    assert persisted_task.title == "Concurrent winning update"
+    assert persisted_task.status == TaskStatus.TODO
+    assert persisted_task.revision == 2
+    assert (
+        await test_session.execute(
+            select(TaskStatusHistory).where(TaskStatusHistory.task_id == task_uuid)
+        )
+    ).scalars().all() == []
+    assert (
+        await test_session.execute(
+            select(ActivityLog).where(ActivityLog.task_id == task_uuid)
+        )
+    ).scalars().all() == []
 
 
 @pytest.mark.asyncio
