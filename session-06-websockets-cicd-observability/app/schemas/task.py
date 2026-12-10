@@ -79,6 +79,7 @@ class TaskResponse(IdentifiableSchema, TimestampedSchema):
 
     model_config = ConfigDict(from_attributes=True)
 
+    revision: int = Field(ge=1)
     title: str
     description: str | None
     priority: TaskPriorityValue

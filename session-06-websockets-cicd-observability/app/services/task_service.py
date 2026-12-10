@@ -84,6 +84,7 @@ def to_task_response(task: Task) -> TaskResponse:
         due_date=task.due_date,
         created_at=task.created_at,
         updated_at=task.updated_at,
+        revision=task.revision,
     )
 
 
@@ -376,6 +377,7 @@ class TaskService:
 
             # All three writes succeeded -> COMMIT atomically
             await db.commit()
+            committed_at = datetime.now(UTC)
         except Exception:
             # Any failure (validation-agnostic writes, flush, commit) -> undo all
             await db.rollback()
@@ -389,6 +391,8 @@ class TaskService:
                 actor_id=actor_id,
                 task_id=task.id,
                 project_id=task.project_id,
+                task_revision=task.revision,
+                occurred_at=committed_at,
                 data=TaskEventData(
                     from_status=_STATUS_TO_API[prev_status],
                     to_status=_STATUS_TO_API[target_status],
@@ -546,6 +550,7 @@ class TaskService:
 
             # Atomically commit all staged records in transaction boundary
             await db.commit()
+            committed_at = datetime.now(UTC)
             await db.refresh(task)
             await db.refresh(assignment_history)
             if status_history:
@@ -559,6 +564,8 @@ class TaskService:
                     actor_id=assigned_by_user.id,
                     task_id=task.id,
                     project_id=task.project_id,
+                    task_revision=task.revision,
+                    occurred_at=committed_at,
                     data=TaskEventData(
                         assignee_id=payload.assignee_id,
                         from_status=_STATUS_TO_API[prev_status]

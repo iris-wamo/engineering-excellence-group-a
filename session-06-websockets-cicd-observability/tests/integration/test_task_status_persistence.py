@@ -125,6 +125,9 @@ async def test_valid_transition_updates_task_status_in_database(
     task_id = await _create_task(client, project_id, owner_id)
     task_uuid = uuid.UUID(task_id)
 
+    initial_response = await client.get(f"/tasks/{task_id}", headers=bearer(owner_id))
+    assert initial_response.json()["revision"] == 1
+
     # Status before the transition, read straight from the database
     before = (
         await test_session.execute(select(Task.status).where(Task.id == task_uuid))
@@ -137,6 +140,7 @@ async def test_valid_transition_updates_task_status_in_database(
         headers=bearer(owner_id),
     )
     assert response.status_code == 200
+    assert response.json()["revision"] == 2
 
     # Independent session -> this can only succeed if the commit landed
     test_session.expire_all()
@@ -147,6 +151,7 @@ async def test_valid_transition_updates_task_status_in_database(
     assert db_task.status == TaskStatus.IN_PROGRESS
     assert db_task.id == task_uuid
     assert db_task.updated_at is not None
+    assert db_task.revision == 2
 
 
 @pytest.mark.asyncio

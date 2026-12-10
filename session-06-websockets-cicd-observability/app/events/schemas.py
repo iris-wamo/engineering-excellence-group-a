@@ -32,6 +32,7 @@ class TaskEvent(BaseModel):
     event_id: UUID = Field(default_factory=uuid4)
     type: TaskEventType
     version: Literal[1] = TASK_EVENT_VERSION
+    task_revision: int | None = Field(default=None, ge=1)
     occurred_at: AwareDatetime = Field(default_factory=lambda: datetime.now(UTC))
     actor_id: UUID
     task_id: UUID
