@@ -198,5 +198,9 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/release-staging.yml
+    # A called workflow gets no secrets unless the caller passes them, even
+    # the `staging` environment's own; without this the release falls back to
+    # throwaway values.
+    secrets: inherit
     with:
       tag: ${{ needs.image.outputs.tag }}
