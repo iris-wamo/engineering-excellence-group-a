@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 
 import pytest
 from prometheus_client import REGISTRY
 
+from app.core.logging_config import configure_taskflow_websocket_logging
 from app.events.publisher import TASK_EVENTS_CHANNEL
 from app.events.schemas import TaskEvent, TaskEventType
 from app.events.websocket_fanout import (
@@ -41,6 +43,43 @@ def _event(project_id: uuid.UUID | None = None) -> TaskEvent:
         task_id=uuid.uuid4(),
         project_id=project_id or uuid.uuid4(),
     )
+
+
+@pytest.mark.asyncio
+async def test_connection_lifecycle_logs_include_context(caplog):
+    configure_taskflow_websocket_logging()
+    logger = logging.getLogger("taskflow.websocket")
+    logger.addHandler(caplog.handler)
+    manager = WebSocketConnectionManager()
+    project_id = uuid.uuid4()
+
+    try:
+        connection = await manager.connect(
+            _Socket(), project_id=project_id, user_id=uuid.uuid4()
+        )
+        await manager.disconnect(connection, code=4403, reason="FORBIDDEN")
+    finally:
+        logger.removeHandler(caplog.handler)
+
+    records = {
+        record.ws_event: record
+        for record in caplog.records
+        if record.name == "taskflow.websocket"
+    }
+    assert logger.level == logging.INFO
+    assert records["connect"].project_id == str(project_id)
+    assert records["disconnect"].project_id == str(project_id)
+    assert records["disconnect"].close_code == 4403
+
+    formatter = next(
+        handler.formatter
+        for handler in logger.handlers
+        if handler.get_name() == "taskflow.websocket"
+    )
+    assert formatter is not None
+    formatted = formatter.format(records["disconnect"])
+    assert f"project_id={project_id}" in formatted
+    assert "close_code=4403" in formatted
 
 
 @pytest.mark.asyncio
