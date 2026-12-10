@@ -1,0 +1,77 @@
+# STAGING SIMULATION (S6-03). Not a real environment: it runs on your machine.
+#
+# The API runs a released image pulled from GHCR, never a local build, so
+# staging tests exactly the bytes CI built and smoke-tested (build once,
+# deploy many). Deploy through `make release TAG=<tag>`, which pins the image
+# by digest, migrates, waits for /health/ready and rolls back automatically,
+# rather than calling this file directly.
+#
+# Config layers for the API, later files win:
+#   staging/staging.env   non-secret staging config (committed)
+#   .env.staging          secrets, generated locally on first release (gitignored)
+#   $RELEASE_CONFIG       optional per-release override (e.g. staging/bad-config.env)
+
+name: taskflow-staging
+
+x-release-image: &release-image
+  # Set by scripts/release.sh to repo@sha256:<digest>: immutable, unlike a tag.
+  image: ${RELEASE_IMAGE:?set by scripts/release.sh}
+  pull_policy: missing
+  env_file:
+    - path: staging/staging.env
+    - path: .env.staging
+    - path: ${RELEASE_CONFIG:-staging/no-override.env}
+
+services:
+  # One-shot: `alembic upgrade head` with the NEW image, run by the release
+  # script before the API is replaced, and never on a rollback. The API itself
+  # never migrates (RUN_MIGRATIONS=false), so an older image rolled back onto
+  # a newer schema still starts instead of failing on an unknown revision.
+  migrate:
+    <<: *release-image
+    profiles: [migrate]
+    restart: "no"
+    command: ["uv", "run", "alembic", "upgrade", "head"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *release-image
+    # Loopback only: reachable from this machine, not from the network.
+    ports:
+      - "127.0.0.1:${STAGING_API_PORT:-8100}:8000"
+    # A release that cannot start must stay down so the release script sees it
+    # fail and rolls back, instead of being restarted in a loop.
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # Postgres and Redis are not published on host ports, so staging never
+  # clashes with the dev stack or with services already running on the host.
+  postgres:
+    image: postgres:16.16-alpine3.25
+    env_file:
+      - path: staging/staging.env
+      - path: .env.staging
+    volumes:
+      - staging-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7.4.12-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  staging-pgdata:

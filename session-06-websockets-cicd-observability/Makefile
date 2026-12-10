@@ -1,4 +1,4 @@
-.PHONY: install hooks lint lint-fix format typecheck type-check test pre-commit precommit run migrate quality up down docker-up docker-down docker-test image docker-logs docker-migrate redis-cli seed-rbac create-admin celery-worker celery-ping flower
+.PHONY: install hooks lint lint-fix format typecheck type-check test pre-commit precommit run migrate quality up down docker-up docker-down docker-test image release rollback staging-status staging-down docker-logs docker-migrate redis-cli seed-rbac create-admin celery-worker celery-ping flower
 
 install:
 	uv sync
@@ -91,6 +91,21 @@ image:
 	docker build --build-arg GIT_SHA=$(GIT_SHA) \
 		-t $(IMAGE_NAME):sha-$(GIT_SHORT_SHA) \
 		-t $(IMAGE_NAME):$(APP_VERSION) .
+
+# Staging release simulation (S6-03). See docs/release.md.
+#   make release TAG=sha-c65df8a [CONFIG=staging/bad-config.env]
+release:
+	@test -n "$(TAG)" || { echo "Usage: make release TAG=sha-<commit> [CONFIG=<file>]"; exit 2; }
+	./scripts/release.sh deploy $(TAG) $(CONFIG)
+
+rollback:
+	./scripts/release.sh rollback
+
+staging-status:
+	./scripts/release.sh status
+
+staging-down:
+	./scripts/release.sh down
 
 docker-logs:
 	docker compose logs -f api postgres redis celery-worker celery-beat flower

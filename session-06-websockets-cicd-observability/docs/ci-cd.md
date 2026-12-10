@@ -4,7 +4,7 @@ Every pull request into `dev` or `main` must pass the same checks before it can
 merge. This page lists the checks, where their failures show up, and how the
 pipeline stays reproducible.
 [Docker image and health checks](#docker-image-and-health-checks-s6-02) covers
-how the API is packaged and probed. Staging and rollback are S6-03.
+how the API is packaged and probed. Staging and rollback (S6-03) are in [release.md](release.md).
 
 ## The gate at a glance
 
