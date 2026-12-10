@@ -1,4 +1,4 @@
-.PHONY: install hooks lint lint-fix format typecheck type-check test pre-commit precommit run migrate quality up down docker-up docker-down docker-test docker-logs docker-migrate redis-cli seed-rbac create-admin celery-worker celery-ping flower
+.PHONY: install hooks lint lint-fix format typecheck type-check test pre-commit precommit run migrate quality up down docker-up docker-down docker-test image docker-logs docker-migrate redis-cli seed-rbac create-admin celery-worker celery-ping flower
 
 install:
 	uv sync
@@ -80,6 +80,17 @@ down: docker-down
 
 docker-test:
 	docker compose --profile test run --rm test
+
+# Build the API image the way CI does: tagged with the commit and the version.
+IMAGE_NAME ?= ghcr.io/iris-wamo/taskflow-api
+GIT_SHA = $(shell git rev-parse HEAD)
+GIT_SHORT_SHA = $(shell git rev-parse --short=7 HEAD)
+APP_VERSION = $(shell sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)
+
+image:
+	docker build --build-arg GIT_SHA=$(GIT_SHA) \
+		-t $(IMAGE_NAME):sha-$(GIT_SHORT_SHA) \
+		-t $(IMAGE_NAME):$(APP_VERSION) .
 
 docker-logs:
 	docker compose logs -f api postgres redis celery-worker celery-beat flower
