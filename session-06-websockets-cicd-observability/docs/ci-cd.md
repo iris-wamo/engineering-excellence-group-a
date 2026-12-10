@@ -176,24 +176,29 @@ Tags pushed for each merge to `dev`:
 
 | Tag | Example | Meaning |
 | --- | --- | --- |
-| `sha-<short commit>` | `ghcr.io/iris-wamo/taskflow-api:sha-bdc969d` | Immutable: exactly one commit. Releases and rollbacks deploy this tag. |
-| `<version>` | `ghcr.io/iris-wamo/taskflow-api:0.6.0` | Newest `dev` build of that version. Moves on each merge until the version is bumped. |
+| `sha-<short commit>` | `ghcr.io/iris-wamo/taskflow-api-group-a:sha-95117da` | Immutable: exactly one commit. Releases and rollbacks deploy this tag. |
+| `<version>` | `ghcr.io/iris-wamo/taskflow-api-group-a:0.6.0` | Newest `dev` build of that version. Moves on each merge until the version is bumped. |
 
 There is no `latest` tag. The image also carries the standard OCI labels
 (`org.opencontainers.image.revision`, `.version`, `.source`), so
 `docker inspect` on any copy shows which commit it came from.
+
+**Why `-group-a`:** GHCR package names are shared across the whole `iris-wamo`
+organisation. `ghcr.io/iris-wamo/taskflow-api` already belongs to Group B's
+repository, and pushing to it fails with `permission_denied: write_package`.
+Keep the suffix so the two groups never overwrite each other's tags.
 
 ### Pull and run a specific tag
 
 ```bash
 # Private packages need a token with read:packages first:
 #   echo "$GHCR_TOKEN" | docker login ghcr.io -u <github-user> --password-stdin
-docker pull ghcr.io/iris-wamo/taskflow-api:sha-bdc969d
+docker pull ghcr.io/iris-wamo/taskflow-api-group-a:sha-95117da
 
 docker run -d --name taskflow-api -p 8000:8000 \
   --env-file .env.staging \
   -e RUN_MIGRATIONS=true \
-  ghcr.io/iris-wamo/taskflow-api:sha-bdc969d
+  ghcr.io/iris-wamo/taskflow-api-group-a:sha-95117da
 
 curl -s localhost:8000/health/ready   # 200 once Postgres and Redis respond
 curl -s localhost:8000/health/live    # shows the version and commit running
