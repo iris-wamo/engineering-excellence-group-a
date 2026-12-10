@@ -148,10 +148,18 @@ Other failures it guards against:
 | Deploying an image older than the database schema as a new release | Its migration step fails (`Can't locate revision`), nothing changed; use `make rollback` instead | Yes |
 | The rollback target is not ready either | Exit code 3 and "ROLLBACK FAILED": staging is down and needs a person | Code path only |
 
-## Staging through GitHub (environment with approval)
+## Staging through GitHub (automatic, with optional approval)
 
 `.github/workflows/release-staging.yml` runs the same `scripts/release.sh` on a
-GitHub runner, inside the **`staging` GitHub Environment**:
+GitHub runner, inside the **`staging` GitHub Environment**. It runs:
+
+- **Automatically after every merge to `dev`**: `docker-image.yml` pushes the
+  image, then its `deploy-staging` job releases that `sha-<commit>` tag. The
+  known-good rollback target is the image of the previous `dev` commit.
+- **By hand**: Actions → **Release to staging (simulation)** → Run workflow,
+  with any tag and optionally one of the bad-release configs.
+
+In the environment:
 
 - **Required reviewer:** the job waits on the Actions page until a reviewer
   approves the deployment. Who approved, and when, is kept on the run.
@@ -163,7 +171,9 @@ GitHub runner, inside the **`staging` GitHub Environment**:
 
 Because a runner starts empty, the workflow first deploys the known-good tag,
 then the requested tag, so the rollback path is exercised for real. The job
-summary shows the release history.
+summary shows the release history. Until the environment secrets are set, the
+job warns and uses throwaway random values (the runner's database is new for
+every run), so the automatic deploy never fails just because setup is pending.
 
 **One-time setup** (repository admin):
 
@@ -191,7 +201,7 @@ The image holds code and locked dependencies only; `.dockerignore` excludes
 | Term | Meaning | Here |
 | --- | --- | --- |
 | **Continuous integration** | Every change is merged often and verified automatically | The PR gate: lint, types, tests, security, image smoke test |
-| **Continuous delivery** | Every change that passes is *releasable*: a deployable artifact exists and releasing it is one routine step, but a person decides when | Every merge to `dev` produces a tested, tagged image; `make release` or the approved staging workflow releases it. **This is where we are.** |
+| **Continuous delivery** | Every change that passes is *releasable*: a deployable artifact exists and releasing it is one routine step, but a person decides when | Every merge to `dev` produces a tested, tagged image and is **deployed to staging automatically**; with a required reviewer on the `staging` environment, a person approves each deploy. **This is where we are.** Without a reviewer, staging itself becomes continuous deployment |
 | **Continuous deployment** | Every change that passes goes to production automatically, no human step | Not done: production would need canaries, automatic rollback on live metrics and stronger test coverage first |
 
 **Build once, deploy many:** one image per commit, promoted unchanged from CI
@@ -299,9 +309,9 @@ A staging release of an already-pulled image took **17 s** to become ready
 | Readiness checked once at deploy time | Readiness probed continuously by the load balancer; plus post-deploy checks on error rate and latency (S6-08 metrics) that can trigger rollback after release |
 | Random local secrets | A secret manager or environment secrets, rotated, with access audited |
 | A one-shot migrate step before the API is replaced; rollback never migrates | The same, run by the deploy tool as its own reviewed job, with expand/contract migrations enforced in review and a tested `downgrade()` for each one |
-| Images are public and amd64-only | Private registry, signed images with provenance (attestations), vulnerability scanning on push, multi-arch builds if needed |
+| Public multi-arch images (amd64 + arm64) | Private registry, signed images with provenance (attestations), vulnerability scanning on push |
 | Postgres and Redis in containers with a local volume | Managed, backed-up, highly available databases; staging uses its own copies with realistic data |
-| One person runs `make release` | Releases from CI only, with approvals on the environment, an audit log, and notifications |
+| Staging deploys automatically from CI after each merge (on a throwaway runner); `make release` for local runs | Every environment deploys from CI only, to long-lived infrastructure, with approvals on production, an audit log, and notifications |
 
 ## Loom demo
 

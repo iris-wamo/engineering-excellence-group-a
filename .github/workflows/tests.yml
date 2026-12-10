@@ -98,6 +98,11 @@ jobs:
       - name: Run migrations
         run: uv run alembic upgrade head
 
+      # Fails when a model was changed without a migration (or a migration
+      # without the model): compares the migrated schema with app/models.
+      - name: Check models match migrations
+        run: uv run alembic check
+
       # Two steps so the PR checks page shows which layer broke. Both run in
       # the one "Pytest" job, which is the required status check on dev.
       - name: Unit tests

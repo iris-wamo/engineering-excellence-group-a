@@ -16,6 +16,7 @@ how the API is packaged and probed. Staging and rollback (S6-03) are in [release
 | `security.yml` | **Bandit (SAST)** | Medium/high severity insecure code patterns in `app/` |
 | `security.yml` | **Dependency audit** | Known CVEs in the locked runtime dependencies (pip-audit) |
 | `docker-image.yml` | **Build, smoke test & push image** | An image that fails to build, or a container that does not become ready (S6-02) |
+| `pr-checks.yml` | **PR title and linked issue** | A title that is not `<type>(<scope>): <description>` (it becomes the squash commit), or a description without `Closes #N` / `Refs #N` |
 
 All three workflows run on `pull_request` and `push` to `dev` and `main`, and can
 be started by hand (`workflow_dispatch`). `security.yml` also runs every Monday
@@ -43,8 +44,12 @@ checks, waits until they are healthy, then:
 1. `uv sync --frozen`
 2. `alembic upgrade head` against the test database, so a broken migration fails
    the gate before any test runs.
-3. **Unit tests**: `pytest tests/unit`
-4. **Integration and API tests**: `pytest --ignore=tests/unit` (everything else:
+3. `alembic check` compares the migrated schema with the SQLAlchemy models and
+   fails if they differ: a model changed without a migration (or the reverse)
+   is caught here instead of in production. A unit test also fails the PR if
+   the migrations have two heads or one lacks `downgrade()`.
+4. **Unit tests**: `pytest tests/unit`
+5. **Integration and API tests**: `pytest --ignore=tests/unit` (everything else:
    `tests/integration`, `tests/auth` and the API tests in `tests/`)
 
 The two test steps are separate so the checks page shows which layer broke.
@@ -170,7 +175,15 @@ The old `GET /health` is unchanged for existing callers.
    60 seconds or the container exits, and prints the container logs.
 4. **Pull requests stop here** (build and test only, nothing pushed).
    **On a push to `dev`** it logs in to GHCR with the workflow's own
-   `GITHUB_TOKEN` and pushes the exact image that passed the smoke test.
+   `GITHUB_TOKEN` and pushes a **multi-arch** image: `linux/amd64` (from the
+   cache of the image that just passed the smoke test) and `linux/arm64`
+   (built under QEMU, so Apple Silicon Macs and ARM servers run it natively).
+   The arm64 build was verified natively on an Apple Silicon Mac; QEMU makes
+   it slower, which is why it only runs on `dev`, never on PRs.
+5. **Automatic deploy to staging:** the `deploy-staging` job then releases
+   the new `sha-<commit>` tag to the staging simulation through
+   `release-staging.yml` (readiness, smoke test, automatic rollback to the
+   previous `dev` image). See [release.md](release.md).
 
 Tags pushed for each merge to `dev`:
 
