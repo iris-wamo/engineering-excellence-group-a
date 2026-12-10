@@ -2,6 +2,7 @@ from fastapi import FastAPI
 from taskflow_shared.logging import RequestIDMiddleware
 
 from app.api.v1.routes.auth import router as auth_router
+from app.api.v1.routes.health import router as health_router
 from app.api.v1.routes.imports import router as imports_router
 from app.api.v1.routes.projects import router as projects_router
 from app.api.v1.routes.tasks import router as tasks_router
@@ -11,12 +12,14 @@ from app.core.redis import redis_lifespan
 app = FastAPI(
     title="TaskFlow API",
     description="Internal Team Work Management Backend — Session 6: WebSockets, CI/CD & Observability",
-    version="0.5.0",
+    version="0.6.0",
     lifespan=redis_lifespan,
 )
 
-# Public: /auth/signup, /auth/login, /health. Every other router attaches
-# get_current_user at router level (enforced by tests/auth/test_route_protection.py).
+# Public: /auth/signup, /auth/login, /health, /health/live, /health/ready.
+# Every other router attaches get_current_user at router level
+# (enforced by tests/auth/test_route_protection.py).
+app.include_router(health_router)
 app.include_router(auth_router)
 app.include_router(users_router)
 app.include_router(tasks_router)

@@ -19,6 +19,8 @@ PUBLIC_ROUTES = {
     ("POST", "/auth/signup"),
     ("POST", "/auth/login"),
     ("GET", "/health"),
+    ("GET", "/health/live"),
+    ("GET", "/health/ready"),
 }
 
 

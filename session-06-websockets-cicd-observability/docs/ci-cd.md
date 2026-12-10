@@ -1,9 +1,10 @@
-# CI quality gate (S6-01)
+# CI/CD: quality gate (S6-01) and Docker image (S6-02)
 
 Every pull request into `dev` or `main` must pass the same checks before it can
 merge. This page lists the checks, where their failures show up, and how the
-pipeline stays reproducible. The release side (Docker image, staging, rollback)
-is covered separately in S6-02 and S6-03.
+pipeline stays reproducible.
+[Docker image and health checks](#docker-image-and-health-checks-s6-02) covers
+how the API is packaged and probed. Staging and rollback are S6-03.
 
 ## The gate at a glance
 
@@ -14,6 +15,7 @@ is covered separately in S6-02 and S6-03.
 | `security.yml` | **Secret scan** | Credentials committed in the PR's commits (TruffleHog) |
 | `security.yml` | **Bandit (SAST)** | Medium/high severity insecure code patterns in `app/` |
 | `security.yml` | **Dependency audit** | Known CVEs in the locked runtime dependencies (pip-audit) |
+| `docker-image.yml` | **Build, smoke test & push image** | An image that fails to build, or a container that does not become ready (S6-02) |
 
 All three workflows run on `pull_request` and `push` to `dev` and `main`, and can
 be started by hand (`workflow_dispatch`). `security.yml` also runs every Monday
@@ -93,6 +95,7 @@ The aim: the same commit gives the same result today and next month.
 | uv itself | `UV_VERSION` in each workflow's `env`, passed to `setup-uv`. |
 | Bandit and pip-audit | `BANDIT_VERSION` and `PIP_AUDIT_VERSION` in `security.yml`, run as `uvx bandit==…`. |
 | GitHub Actions | Pinned to a full commit SHA with the version in a comment, e.g. `actions/checkout@3d3c42e… # v7.0.1`. A tag can be moved to different code; a SHA cannot. |
+| App image base and uv | `python:3.12.13-slim-bookworm` and `ghcr.io/astral-sh/uv:0.13.13` in the `Dockerfile`, never `latest`. |
 | Service images | Exact patch tags (`postgres:16.16-alpine3.25`, `redis:7.4.12-alpine`, `mongo:7.0.48`), the same tags as `compose.yaml`, so CI and local Docker run the same versions. |
 
 **Caching.** Every `setup-uv` step has `enable-cache: true` keyed on
@@ -127,3 +130,84 @@ The PR runs the full gate against the new version before anyone depends on it.
   Changes to `.github/workflows/` go through the CI/CD owner.
 - If a required check is red, fix it on the branch and push again. Do not
   ask an admin to bypass the ruleset: a bypassed gate is not a gate.
+
+## Docker image and health checks (S6-02)
+
+### Health endpoints
+
+Both are public (no token), so orchestrators, the CI smoke test and the release
+script can call them. Responses name dependencies only: no hostnames,
+connection strings or error messages.
+
+| Endpoint | Checks | Healthy | Unhealthy |
+| --- | --- | --- | --- |
+| `GET /health/live` | Nothing: the process answered | `200 {"status":"ok","version":"0.6.0","commit":"<git sha>"}` | No response |
+| `GET /health/ready` | `SELECT 1` on Postgres, `PING` on Redis, each with a 2 s deadline | `200 {"status":"ready","checks":{"postgres":"ok","redis":"ok"},"failing":[]}` | `503 {"status":"not_ready","checks":{...,"redis":"unavailable"},"failing":["redis"]}` |
+
+Why two endpoints:
+
+- **Liveness** means "restart me if I stop answering". It must not depend on
+  Postgres or Redis, otherwise a Redis blip would get every API container
+  restarted at once. The image's Docker `HEALTHCHECK` uses it.
+- **Readiness** means "send me traffic". A release (S6-03) waits for it before
+  switching over and rolls back if it never reaches 200. A load balancer stops
+  routing to an instance that returns 503.
+
+The old `GET /health` is unchanged for existing callers.
+
+### How CI builds the image
+
+`.github/workflows/docker-image.yml` runs on every pull request into `dev` or
+`main`, and on every push to `dev`:
+
+1. Reads the version from `pyproject.toml` (`[project] version`). A unit test
+   keeps `app.version` equal to it.
+2. Builds the image with `docker/build-push-action` into the runner's Docker
+   engine, passing the commit SHA as `GIT_SHA` (reported by `/health/live`).
+3. **Smoke test:** starts the container with configuration only from
+   environment variables and `RUN_MIGRATIONS=true`, against real Postgres and
+   Redis service containers. The job fails if `/health/ready` is not 200 within
+   60 seconds or the container exits, and prints the container logs.
+4. **Pull requests stop here** (build and test only, nothing pushed).
+   **On a push to `dev`** it logs in to GHCR with the workflow's own
+   `GITHUB_TOKEN` and pushes the exact image that passed the smoke test.
+
+Tags pushed for each merge to `dev`:
+
+| Tag | Example | Meaning |
+| --- | --- | --- |
+| `sha-<short commit>` | `ghcr.io/iris-wamo/taskflow-api:sha-bdc969d` | Immutable: exactly one commit. Releases and rollbacks deploy this tag. |
+| `<version>` | `ghcr.io/iris-wamo/taskflow-api:0.6.0` | Newest `dev` build of that version. Moves on each merge until the version is bumped. |
+
+There is no `latest` tag. The image also carries the standard OCI labels
+(`org.opencontainers.image.revision`, `.version`, `.source`), so
+`docker inspect` on any copy shows which commit it came from.
+
+### Pull and run a specific tag
+
+```bash
+# Private packages need a token with read:packages first:
+#   echo "$GHCR_TOKEN" | docker login ghcr.io -u <github-user> --password-stdin
+docker pull ghcr.io/iris-wamo/taskflow-api:sha-bdc969d
+
+docker run -d --name taskflow-api -p 8000:8000 \
+  --env-file .env.staging \
+  -e RUN_MIGRATIONS=true \
+  ghcr.io/iris-wamo/taskflow-api:sha-bdc969d
+
+curl -s localhost:8000/health/ready   # 200 once Postgres and Redis respond
+curl -s localhost:8000/health/live    # shows the version and commit running
+```
+
+To build the same image locally, run `make image`. It tags the image with your
+current commit and the version.
+
+### Configuration and secrets
+
+The image contains code and locked dependencies only. All configuration
+(`POSTGRES_*`, `REDIS_URL`, `JWT_SECRET_KEY`, `MONGO_URI` and so on) comes from
+environment variables at `docker run` time, through `-e` or `--env-file`.
+`.dockerignore` excludes `.env`, so a local secrets file is never copied into
+an image layer. The CI smoke test uses throwaway, CI-only values. Real values
+belong in the deployment environment (S6-03), never in the `Dockerfile` or the
+workflow.

@@ -1,0 +1,165 @@
+# Docker image (S6-02): build the API image, start it against real Postgres and
+# Redis, and fail unless /health/ready returns 200. Pull requests only build
+# and test; a merge to dev also pushes the tested image to GHCR, tagged with
+# the commit SHA and the app version from pyproject.toml.
+name: Docker image
+
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SESSION_DIR: session-06-websockets-cicd-observability
+  IMAGE_NAME: ghcr.io/iris-wamo/taskflow-api
+
+jobs:
+  image:
+    name: Build, smoke test & push image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write # push to GHCR (only used on push to dev)
+
+    services:
+      postgres:
+        image: postgres:16.16-alpine3.25
+        env:
+          POSTGRES_USER: ci_user
+          POSTGRES_PASSWORD: ci_password
+          POSTGRES_DB: taskflow
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci_user -d taskflow"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7.4.12-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Read app version
+        id: version
+        working-directory: ${{ env.SESSION_DIR }}
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          echo "Building version $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Tags: sha-<short commit> (immutable, what releases deploy) and the app
+      # version. Never `latest`.
+      - name: Image tags and labels
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE_NAME }}
+          flavor: latest=false
+          tags: |
+            type=sha,prefix=sha-
+            type=raw,value=${{ steps.version.outputs.version }}
+
+      # Build into the local Docker engine (no push yet) so the exact image
+      # that passes the smoke test is the one that gets pushed.
+      - name: Build image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ env.SESSION_DIR }}
+          load: true
+          push: false
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: GIT_SHA=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Start the image the way a release would: config only from env vars,
+      # migrations on startup. Fail if /health/ready is not 200 within 60s.
+      # CI-only throwaway credentials; nothing here is a real secret.
+      - name: Smoke test (container must become ready)
+        env:
+          IMAGE: ${{ env.IMAGE_NAME }}:${{ steps.version.outputs.version }}
+        run: |
+          docker run -d --name smoke --network host \
+            -e POSTGRES_USER=ci_user \
+            -e POSTGRES_PASSWORD=ci_password \
+            -e POSTGRES_HOST=localhost \
+            -e POSTGRES_PORT=5432 \
+            -e POSTGRES_DB=taskflow \
+            -e REDIS_URL=redis://localhost:6379/0 \
+            -e JWT_SECRET_KEY=ci-only-jwt-secret-key-not-for-production-0123456789 \
+            -e APP_ENV=development \
+            -e RUN_MIGRATIONS=true \
+            "$IMAGE"
+
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://localhost:8000/health/ready; then
+              echo
+              echo "Ready after ${attempt} attempt(s)"
+              curl -fsS http://localhost:8000/health/live
+              echo
+              exit 0
+            fi
+            if [ "$(docker inspect -f '{{.State.Running}}' smoke)" != "true" ]; then
+              echo "::error::Container exited before becoming ready"
+              break
+            fi
+            sleep 2
+          done
+
+          echo "::error::Container did not become ready within 60s"
+          docker logs smoke
+          exit 1
+
+      - name: Container logs
+        if: always()
+        run: docker logs smoke || true
+
+      - name: Log in to GHCR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push tested image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+        run: docker push --all-tags "$IMAGE_NAME"
+
+      - name: Summary
+        if: success()
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+          PUSHED: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
+        run: |
+          {
+            echo "### Docker image"
+            echo
+            echo "Pushed to GHCR: \`${PUSHED}\`"
+            echo
+            echo '```'
+            echo "$TAGS"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
