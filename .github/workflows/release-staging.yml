@@ -1,0 +1,139 @@
+# Release to staging (S6-03, SIMULATION). Runs scripts/release.sh on a GitHub
+# runner inside the `staging` GitHub Environment, so a required reviewer (if
+# configured) must approve and only this job can read the environment's
+# secrets. See docs/release.md.
+#
+# Two ways in:
+#   - automatically after every image pushed from dev (docker-image.yml)
+#   - by hand: Actions > Release to staging (simulation) > Run workflow
+#
+# A runner starts empty, so it first deploys a known-good tag (by default the
+# image of the previous dev commit), then the requested tag: a failing release
+# really rolls back to it.
+name: Release to staging (simulation)
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "Image tag to release (sha-<commit> or a version)"
+        type: string
+        required: true
+      known_good_tag:
+        description: "Known-good tag to roll back to (default: previous dev commit)"
+        type: string
+        default: ""
+      config:
+        description: "Release config"
+        type: string
+        default: staging/no-override.env
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Image tag to release (sha-<commit> or a version)"
+        required: true
+      known_good_tag:
+        description: "Known-good tag to roll back to (empty: previous commit's image)"
+        required: false
+        default: ""
+      config:
+        description: "Release config"
+        type: choice
+        default: staging/no-override.env
+        options:
+          - staging/no-override.env
+          - staging/bad-config.env
+          - staging/broken-login.env
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-staging
+  cancel-in-progress: false
+
+env:
+  SESSION_DIR: session-06-websockets-cicd-observability
+
+jobs:
+  release:
+    name: Release to staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: staging
+
+    defaults:
+      run:
+        working-directory: ${{ env.SESSION_DIR }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # the previous commit names the default known-good image
+
+      # Secrets come from the `staging` environment only; written with mode 600
+      # and never printed. Until they are configured, throwaway random values
+      # are used: the runner's database is created fresh for this job anyway.
+      - name: Write staging secrets
+        env:
+          POSTGRES_PASSWORD: ${{ secrets.STAGING_POSTGRES_PASSWORD }}
+          JWT_SECRET_KEY: ${{ secrets.STAGING_JWT_SECRET_KEY }}
+        run: |
+          if [ -z "$POSTGRES_PASSWORD" ] || [ -z "$JWT_SECRET_KEY" ]; then
+            echo "::warning::STAGING_POSTGRES_PASSWORD / STAGING_JWT_SECRET_KEY are not set in the staging environment; using throwaway random values for this run"
+            POSTGRES_PASSWORD=$(openssl rand -hex 24)
+            JWT_SECRET_KEY=$(openssl rand -hex 32)
+          fi
+          umask 077
+          {
+            echo "POSTGRES_USER=taskflow_staging"
+            echo "POSTGRES_PASSWORD=$POSTGRES_PASSWORD"
+            echo "JWT_SECRET_KEY=$JWT_SECRET_KEY"
+          } > .env.staging
+
+      - name: Choose known-good release
+        id: baseline
+        env:
+          KNOWN_GOOD_TAG: ${{ inputs.known_good_tag }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          tag="$KNOWN_GOOD_TAG"
+          if [ -z "$tag" ] && git rev-parse -q --verify HEAD^ >/dev/null; then
+            tag="sha-$(git rev-parse --short=7 HEAD^)"
+          fi
+          if [ -n "$tag" ] && [ "$tag" != "$TAG" ] \
+            && docker pull --quiet "ghcr.io/iris-wamo/taskflow-api-group-a:$tag" >/dev/null 2>&1; then
+            echo "Known-good release: $tag"
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::No known-good image found (${tag:-none}); releasing without a rollback target"
+          fi
+
+      - name: Deploy known-good release
+        if: steps.baseline.outputs.tag != ''
+        env:
+          KNOWN_GOOD_TAG: ${{ steps.baseline.outputs.tag }}
+        run: ./scripts/release.sh deploy "$KNOWN_GOOD_TAG"
+
+      - name: Release requested tag (rolls back automatically on failure)
+        env:
+          TAG: ${{ inputs.tag }}
+          CONFIG: ${{ inputs.config }}
+        run: ./scripts/release.sh deploy "$TAG" "$CONFIG"
+
+      - name: Release summary
+        if: always()
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          {
+            echo "### Staging release (simulation): \`$TAG\`"
+            echo
+            echo '```'
+            ./scripts/release.sh status || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stop staging
+        if: always()
+        run: ./scripts/release.sh down || true
