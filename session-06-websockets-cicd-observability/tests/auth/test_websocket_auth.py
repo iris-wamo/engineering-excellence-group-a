@@ -284,17 +284,22 @@ def test_message_rate_limit_closes_connection(websocket_context):
     assert disconnect.value.code == 4429
 
 
-def test_socket_closes_when_token_expires(websocket_context):
+def test_socket_closes_when_token_expires(websocket_context, monkeypatch):
     now = datetime.now(UTC)
     token = jwt.encode(
         {
             "sub": str(websocket_context.user_id),
             "type": "access",
             "iat": now,
-            "exp": now + timedelta(seconds=1),
+            "exp": now + timedelta(minutes=1),
         },
         settings.JWT_SECRET_KEY,
         algorithm=settings.JWT_ALGORITHM,
+    )
+    monkeypatch.setattr(
+        websocket_routes,
+        "datetime",
+        SimpleNamespace(now=lambda _tz: now + timedelta(minutes=2)),
     )
     client = TestClient(websocket_context.app)
     with client.websocket_connect(
