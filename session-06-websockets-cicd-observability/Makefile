@@ -26,7 +26,7 @@ precommit:
 	uv run pre-commit run --all-files
 
 run:
-	uv run uvicorn app.main:application --reload --host 0.0.0.0 --port 8000
+	uv run uvicorn app.main:application --reload --host 0.0.0.0 --port 8000 --ws websockets --ws-max-size 65536 --ws-ping-interval 20 --ws-ping-timeout 20
 
 migrate:
 	uv run alembic upgrade head

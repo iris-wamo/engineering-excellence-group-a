@@ -36,3 +36,27 @@ def configure_uvicorn_query_token_redaction() -> None:
             for log_filter in logger.filters
         ):
             logger.addFilter(QueryTokenRedactionFilter())
+
+
+def configure_taskflow_websocket_logging() -> None:
+    logger = logging.getLogger("taskflow.websocket")
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+
+    if not logger.handlers:
+        handler = logging.StreamHandler()
+        handler.set_name("taskflow.websocket")
+        handler.setFormatter(
+            logging.Formatter(
+                "%(levelname)s %(name)s: %(message)s "
+                "ws_event=%(ws_event)s project_id=%(project_id)s "
+                "close_code=%(close_code)s",
+                defaults={
+                    "ws_event": "-",
+                    "project_id": "-",
+                    "close_code": "-",
+                },
+            )
+        )
+        handler.addFilter(QueryTokenRedactionFilter())
+        logger.addHandler(handler)

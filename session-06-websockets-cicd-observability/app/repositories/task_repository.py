@@ -116,7 +116,7 @@ class TaskRepository:
         count_query = select(func.count()).select_from(query.subquery())
         total = (await db.execute(count_query)).scalar_one()
 
-        result = await db.execute(query.offset(offset).limit(limit))
+        result = await db.execute(query.order_by(Task.id).offset(offset).limit(limit))
         tasks = list(result.scalars().all())
         return tasks, total
 

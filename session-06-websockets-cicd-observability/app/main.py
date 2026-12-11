@@ -7,10 +7,14 @@ from app.api.v1.routes.projects import router as projects_router
 from app.api.v1.routes.tasks import router as tasks_router
 from app.api.v1.routes.users import router as users_router
 from app.api.v1.routes.websockets import router as websockets_router
-from app.core.logging_config import configure_uvicorn_query_token_redaction
+from app.core.logging_config import (
+    configure_taskflow_websocket_logging,
+    configure_uvicorn_query_token_redaction,
+)
 from app.core.redis import redis_lifespan
 
 configure_uvicorn_query_token_redaction()
+configure_taskflow_websocket_logging()
 
 app = FastAPI(
     title="TaskFlow API",
