@@ -46,6 +46,12 @@ def create_access_token(user_id: UUID, role: str) -> AccessToken:
 
 def decode_access_token(token: str) -> UUID:
     """Validate ``token`` and return the user id in its ``sub`` claim."""
+    user_id, _expires_at = decode_access_token_with_expiry(token)
+    return user_id
+
+
+def decode_access_token_with_expiry(token: str) -> tuple[UUID, datetime]:
+    """Validate ``token`` and return its subject and expiry time."""
     try:
         claims = jwt.decode(
             token,
@@ -59,6 +65,6 @@ def decode_access_token(token: str) -> UUID:
     if claims.get("type") != _TOKEN_TYPE:
         raise TokenValidationError("Not an access token")
     try:
-        return UUID(claims["sub"])
-    except (TypeError, ValueError) as exc:
+        return UUID(claims["sub"]), datetime.fromtimestamp(claims["exp"], UTC)
+    except (KeyError, OSError, OverflowError, TypeError, ValueError) as exc:
         raise TokenValidationError("Malformed subject claim") from exc

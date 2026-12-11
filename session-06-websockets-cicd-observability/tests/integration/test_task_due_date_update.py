@@ -28,6 +28,7 @@ async def due_date_client(monkeypatch):
         due_date=datetime.now(UTC) + timedelta(days=1),
         created_at=datetime.now(UTC),
         updated_at=datetime.now(UTC),
+        revision=1,
     )
     actor = User(id=uuid4(), role="admin")
     get_task = AsyncMock(return_value=task)

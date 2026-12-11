@@ -243,7 +243,8 @@ async def get_task(
         "Admins and project managers may set or clear due_date (403 for members). "
         "Include a timezone when setting a date; null clears it, and omission "
         "keeps it unchanged. Past dates are allowed on update. Returns 404 for "
-        "missing tasks or users outside the project. Use /status for status changes."
+        "missing tasks or users outside the project, and 409 if another request "
+        "updated the task concurrently. Use /status for status changes."
     ),
 )
 async def update_task(
@@ -268,8 +269,9 @@ async def update_task(
         "Updates only the task status. Requires a bearer token (401 if missing/invalid). "
         "Members may change status only on tasks assigned to them and cannot cancel; "
         "managers of the project and admins may change any task (403 otherwise). "
-        "Transitions must follow todo -> in_progress -> in_review -> done (409 otherwise). "
-        "Returns 404 if the task does not exist or is outside your projects."
+        "Transitions must follow todo -> in_progress -> in_review -> done (409 otherwise); "
+        "concurrent edits also return 409. Returns 404 if the task does not exist or "
+        "is outside your projects."
     ),
 )
 async def update_task_status(
@@ -302,7 +304,7 @@ async def update_task_status(
         "assignee notification is queued as a retrying background job "
         "(`notification_queued`); it appears under GET /tasks/{task_id}/notifications. "
         "Managers of the project and admins only; the caller is recorded as the assigner "
-        "and the assignee must belong to the project."
+        "and the assignee must belong to the project. Concurrent task edits return 409."
     ),
 )
 async def assign_task(

@@ -63,6 +63,7 @@ def test_response_mapper_includes_stored_due_date(has_due_date):
         due_date=due_date,
         created_at=datetime.now(UTC),
         updated_at=datetime.now(UTC),
+        revision=1,
     )
 
     response = to_task_response(task)

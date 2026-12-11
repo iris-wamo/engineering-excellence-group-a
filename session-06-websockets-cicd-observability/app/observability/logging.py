@@ -1,0 +1,3 @@
+from app.core.logging_config import QueryTokenRedactionFilter
+
+UvicornTokenRedactionFilter = QueryTokenRedactionFilter

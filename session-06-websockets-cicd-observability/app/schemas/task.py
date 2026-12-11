@@ -67,6 +67,11 @@ class TaskStatusUpdate(BaseModel):
     """Request payload for updating only a task's status."""
 
     status: TaskStatusValue
+    comment: str | None = Field(
+        default=None,
+        max_length=500,
+        description="Optional note recorded with the status change",
+    )
 
 
 class TaskResponse(IdentifiableSchema, TimestampedSchema):
@@ -74,6 +79,7 @@ class TaskResponse(IdentifiableSchema, TimestampedSchema):
 
     model_config = ConfigDict(from_attributes=True)
 
+    revision: int = Field(ge=1)
     title: str
     description: str | None
     priority: TaskPriorityValue
