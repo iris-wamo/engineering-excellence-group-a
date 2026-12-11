@@ -28,6 +28,7 @@ from app.services.task_service import TaskService
 def _task(status: TaskStatus = TaskStatus.TODO) -> SimpleNamespace:
     return SimpleNamespace(
         id=uuid.uuid4(),
+        revision=2,
         status=status,
         project_id=uuid.uuid4(),
         assigned_to=None,
@@ -138,6 +139,8 @@ async def test_status_change_emits_event_after_commit(events, status_repos):
     assert event.data.to_status == "in_progress"
     assert event.data.assignee_id is None
     assert event.data.comment == "Starting now"
+    assert event.task_revision == 2
+    assert event.version == 1
 
 
 @pytest.mark.asyncio
@@ -207,6 +210,7 @@ async def test_assign_emits_event_after_commit(events, assign_repos, enqueue_cal
     assert event.data.assignee_id == assignee
     assert event.data.from_status is None
     assert event.data.to_status is None
+    assert event.task_revision == 2
 
 
 @pytest.mark.asyncio
@@ -324,6 +328,7 @@ def test_event_defaults():
     b = TaskEvent(type=TaskEventType.ASSIGNED, **ids)
     assert a.event_id != b.event_id
     assert a.version == 1
+    assert a.task_revision is None
     assert a.occurred_at.tzinfo is UTC
     assert TaskEvent.model_validate_json(a.model_dump_json()) == a
 
@@ -352,6 +357,7 @@ def test_event_contract_names_and_comment_payload():
     "overrides",
     [
         {"version": 2},
+        {"task_revision": 0},
         {"occurred_at": "2026-12-09T00:00:00"},
         {"type": "task.commented"},
         {"unexpected": True},

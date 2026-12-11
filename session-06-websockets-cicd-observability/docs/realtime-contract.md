@@ -44,6 +44,7 @@ contains event-specific values; unset optional values are serialized as null.
   "event_id": "UUID",
   "type": "task.status_changed",
   "version": 1,
+  "task_revision": 8,
   "occurred_at": "2026-12-09T00:00:00Z",
   "actor_id": "UUID",
   "task_id": "UUID",
@@ -57,6 +58,13 @@ contains event-specific values; unset optional values are serialized as null.
 }
 ```
 
+`version` is the event-envelope schema version; it is not the task's revision.
+`task_revision` is the persisted task resource revision and increases on each
+ORM update. The REST `TaskResponse.revision` contains the same value. Current
+publishers set `task_revision` and `occurred_at` immediately after the database
+commit. Legacy events without a task revision must trigger a REST reconciliation
+instead of being applied as a current resource update.
+
 Supported event names:
 
 | Name | `data` fields |
@@ -66,8 +74,8 @@ Supported event names:
 
 Comments are not standalone events: an optional note travels in `data.comment`
 on the `task.assigned` or `task.status_changed` event that records the action.
-There is no `task.commented` event. Event names, field types, timestamp
-awareness, and version `1` are enforced by the Pydantic event schema.
+There is no `task.commented` event. Event names, field types, timestamp awareness, and schema version `1` are
+enforced by the Pydantic event schema.
 
 Events are relayed through Redis Pub/Sub and are not replayed to new
 connections. Clients needing recovery should reconcile through the REST API.

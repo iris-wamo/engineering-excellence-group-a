@@ -71,6 +71,7 @@ def test_update_and_response_allow_an_overdue_date():
         description=None,
         priority="medium",
         status="todo",
+        revision=1,
         project_id=uuid4(),
         assignee_id=None,
         estimated_time=None,
