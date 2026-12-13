@@ -24,6 +24,7 @@ class Settings(BaseAppConfig):
 
     LOG_LEVEL: str = "INFO"
     CELERY_METRICS_PORT: int = Field(9808, ge=0, le=65535)
+    METRICS_TOKEN: str = ""
 
     # Assignment notification job (S5-09). Fail the first N attempts of every
     # job with a transient error so retries are reproducible. 0 = disabled.

@@ -18,11 +18,6 @@ from app.repositories.task_repository import TaskRepository
 from app.schemas.task_summary import TaskSummaryResponse
 
 logger = logging.getLogger("taskflow.summary_cache")
-if not logger.handlers:
-    _handler = logging.StreamHandler()
-    _handler.setFormatter(logging.Formatter("%(levelname)s:     %(message)s"))
-    logger.addHandler(_handler)
-    logger.setLevel(logging.INFO)
 
 KEY_FORMAT = "taskflow:v1:summary:user:{user_id}"
 

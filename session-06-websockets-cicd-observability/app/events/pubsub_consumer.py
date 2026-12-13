@@ -15,6 +15,7 @@ from redis.asyncio import Redis
 from app.core.config import settings
 from app.events.publisher import TASK_EVENTS_CHANNEL
 from app.events.schemas import TaskEvent
+from app.observability.structured_logging import configure_logging
 
 logger = logging.getLogger("taskflow.pubsub_consumer")
 
@@ -56,9 +57,7 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    logging.basicConfig(
-        level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
-    )
+    configure_logging(service="pubsub-consumer", level=settings.LOG_LEVEL)
     try:
         asyncio.run(main())
     except KeyboardInterrupt:

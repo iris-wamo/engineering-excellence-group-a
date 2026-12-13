@@ -197,3 +197,55 @@ async def test_api_exposes_metrics_endpoint_without_ids_in_labels():
     assert "ws_connections" in body
     assert task_id not in body
     assert "/metrics" not in app.openapi()["paths"]
+
+
+@pytest_asyncio.fixture
+async def real_app_client() -> AsyncIterator[AsyncClient]:
+    from app.main import application
+
+    async with AsyncClient(
+        transport=ASGITransport(app=application), base_url="http://test"
+    ) as ac:
+        yield ac
+
+
+@pytest.mark.asyncio
+async def test_metrics_is_open_when_no_token_is_configured(
+    real_app_client, monkeypatch
+):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "METRICS_TOKEN", "")
+
+    response = await real_app_client.get("/metrics")
+
+    assert response.status_code == 200
+    assert "http_requests_total" in response.text
+
+
+@pytest.mark.asyncio
+async def test_metrics_requires_the_bearer_token_when_configured(
+    real_app_client, monkeypatch
+):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "METRICS_TOKEN", "scrape-secret-value")
+
+    missing = await real_app_client.get("/metrics")
+    wrong = await real_app_client.get(
+        "/metrics", headers={"Authorization": "Bearer wrong-value"}
+    )
+    wrong_scheme = await real_app_client.get(
+        "/metrics", headers={"Authorization": "Basic scrape-secret-value"}
+    )
+    ok = await real_app_client.get(
+        "/metrics", headers={"Authorization": "Bearer scrape-secret-value"}
+    )
+
+    assert missing.status_code == 401
+    assert missing.headers["WWW-Authenticate"] == "Bearer"
+    assert wrong.status_code == 401
+    assert wrong_scheme.status_code == 401
+    assert "http_requests_total" not in missing.text
+    assert ok.status_code == 200
+    assert "http_requests_total" in ok.text

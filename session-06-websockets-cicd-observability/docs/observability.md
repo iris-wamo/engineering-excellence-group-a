@@ -16,7 +16,10 @@ WebSocket gauges added in S6-05.
 
 The API (`service: "api"`) and the worker (`service: "worker"`) write one JSON
 object per line to stdout. Uvicorn's and Celery's own loggers go through the
-same handler, so there is a single format to search.
+same handler, so there is a single format to search. The Redis consumers
+(`make pubsub-consumer`, `make stream-consumer`) use the same JSON format, and
+no `taskflow.*` logger has a handler of its own, so nothing is printed twice
+(`tests/unit/test_logging_json_only.py`).
 
 ```json
 {"timestamp": "2026-12-13T20:19:02.692Z", "level": "INFO", "logger": "taskflow.http",
@@ -71,10 +74,21 @@ and `tests/unit/test_celery_observability.py::test_celery_trace_logs_drop_task_a
 
 ### API: `GET /metrics`
 
-Public, like the health probes (counters and buckets only, no identifiers),
-and hidden from the OpenAPI schema. One registry per API process: with
-several Uvicorn workers or replicas, scrape each instance (Prometheus adds an
-`instance` label).
+Hidden from the OpenAPI schema. Open by default (counters and buckets only,
+no identifiers), so local development needs no setup. Set `METRICS_TOKEN` to
+require `Authorization: Bearer <METRICS_TOKEN>`; the token is compared with
+`secrets.compare_digest` and a missing or wrong token gets `401`. Prometheus
+then needs the same token in its scrape config:
+
+```yaml
+  - job_name: taskflow-api
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/metrics_token
+```
+
+One registry per API process: with several Uvicorn workers or replicas,
+scrape each instance (Prometheus adds an `instance` label).
 
 | Metric | Type | Labels |
 | --- | --- | --- |
