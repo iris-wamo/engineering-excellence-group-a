@@ -194,3 +194,19 @@ metrics:
 
 worker-metrics:
 	curl -fsS http://localhost:$(CELERY_METRICS_PORT)/metrics
+
+.PHONY: obs-up obs-down slo-load
+
+OBS_COMPOSE = docker compose -f compose.yaml -f compose.observability.yaml
+
+obs-up:
+	$(OBS_COMPOSE) up --build
+
+obs-down:
+	$(OBS_COMPOSE) down
+
+RPS ?= 30
+DURATION ?= 120
+USERS ?= 10
+slo-load:
+	RPS=$(RPS) DURATION=$(DURATION) USERS=$(USERS) uv run --group load python -m scripts.slo_load

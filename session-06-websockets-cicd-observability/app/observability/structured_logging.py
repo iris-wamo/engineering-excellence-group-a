@@ -10,6 +10,7 @@ from contextvars import ContextVar, Token
 from datetime import UTC, datetime
 from typing import Any
 
+from opentelemetry import trace
 from taskflow_shared.logging import get_request_id
 
 REDACTED = "[REDACTED]"
@@ -101,6 +102,13 @@ def current_log_context() -> dict[str, Any]:
     return dict(_log_context.get() or {})
 
 
+def current_trace_ids() -> tuple[str | None, str | None]:
+    context = trace.get_current_span().get_span_context()
+    if not context.is_valid:
+        return None, None
+    return format(context.trace_id, "032x"), format(context.span_id, "016x")
+
+
 def current_request_id() -> str | None:
     return get_request_id() or current_log_context().get("request_id")
 
@@ -126,6 +134,9 @@ class JsonFormatter(logging.Formatter):
         }
 
         fields: dict[str, Any] = {}
+        trace_id, span_id = current_trace_ids()
+        fields["trace_id"] = trace_id
+        fields["span_id"] = span_id
         fields.update(current_log_context())
         for key, value in vars(record).items():
             if key not in _RESERVED_ATTRS and not key.startswith("_"):

@@ -6,7 +6,7 @@ import time
 from prometheus_client import Counter, Histogram
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.observability.structured_logging import log_context
+from app.observability.structured_logging import current_trace_ids, log_context
 
 logger = logging.getLogger("taskflow.http")
 
@@ -79,11 +79,13 @@ class ObservabilityMiddleware:
         start = time.perf_counter()
         status_code = 500
         exc: BaseException | None = None
+        trace_ids: tuple[str | None, str | None] = (None, None)
 
         async def send_with_status(message: Message) -> None:
-            nonlocal status_code
+            nonlocal status_code, trace_ids
             if message["type"] == "http.response.start":
                 status_code = int(message["status"])
+                trace_ids = current_trace_ids()
             await send(message)
 
         with log_context() as context:
@@ -93,6 +95,9 @@ class ObservabilityMiddleware:
                 exc = error
                 raise
             finally:
+                if trace_ids[0] is None:
+                    trace_ids = current_trace_ids()
+                context["trace_id"], context["span_id"] = trace_ids
                 self._record(scope, status_code, exc, start, context)
 
     @staticmethod
@@ -137,6 +142,8 @@ class ObservabilityMiddleware:
             "task_id": str(path_params["task_id"])
             if path_params.get("task_id")
             else None,
+            "trace_id": context.get("trace_id"),
+            "span_id": context.get("span_id"),
             "exc_type": type(exc).__name__ if exc is not None else None,
         }
         logger.log(
