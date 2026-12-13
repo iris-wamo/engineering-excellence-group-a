@@ -9,6 +9,10 @@ from redis.asyncio import Redis
 
 from app.core.config import settings
 from app.events.publisher import bind_redis
+from app.events.websocket_fanout import (
+    RedisTaskEventFanout,
+    WebSocketConnectionManager,
+)
 
 
 @asynccontextmanager
@@ -22,14 +26,28 @@ async def redis_lifespan(app: FastAPI) -> AsyncIterator[None]:
         socket_timeout=None,
         health_check_interval=30,
     )
+    manager: WebSocketConnectionManager | None = None
+    fanout_task: asyncio.Task[None] | None = None
     try:
         # Bound readiness separately from the shared client's command behavior.
         async with asyncio.timeout(5):
             await client.ping()
         app.state.redis = client
         bind_redis(client)
+        manager = WebSocketConnectionManager()
+        app.state.websocket_manager = manager
+        fanout_task = asyncio.create_task(
+            RedisTaskEventFanout(client, manager).run(),
+            name="redis-task-event-fanout",
+        )
         yield
     finally:
+        if fanout_task is not None:
+            fanout_task.cancel()
+            await asyncio.gather(fanout_task, return_exceptions=True)
+        if manager is not None:
+            await manager.close_all()
+        app.state.websocket_manager = None
         app.state.redis = None
         bind_redis(None)
         await client.aclose()

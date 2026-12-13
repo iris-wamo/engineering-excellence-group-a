@@ -18,9 +18,14 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.api.v1.routes import tasks as tasks_routes
-from app.core.exceptions import StatusChangeForbiddenError, TaskNotFoundError
+from app.core.exceptions import (
+    ConcurrentTaskUpdateError,
+    StatusChangeForbiddenError,
+    TaskNotFoundError,
+)
 from app.models.task import TaskStatus
 from app.repositories.task_repository import TaskRepository
 from app.schemas.task import TaskStatusUpdate, TaskStatusValue
@@ -35,6 +40,7 @@ from app.workflows.task_status_workflow import (
 def _fake_task(status: TaskStatus = TaskStatus.TODO) -> SimpleNamespace:
     return SimpleNamespace(
         id=uuid.uuid4(),
+        revision=1,
         status=status,
         project_id=uuid.uuid4(),
         assigned_to=uuid.uuid4(),
@@ -97,6 +103,25 @@ async def test_service_validates_transition_before_writing(monkeypatch):
 
     assert order[0] == "validate", order
     assert "write" in order[1:], order
+
+
+@pytest.mark.asyncio
+async def test_stale_task_update_maps_to_conflict_and_rolls_back(monkeypatch):
+    task = _fake_task(TaskStatus.TODO)
+    _patch_context(monkeypatch, task=task, write_log=[])
+    db = _fake_db()
+    db.flush.side_effect = StaleDataError("stale task revision")
+
+    with pytest.raises(ConcurrentTaskUpdateError):
+        await TaskService.update_task_status(
+            db,
+            task.id,
+            TaskStatusUpdate(status=TaskStatusValue.IN_PROGRESS),
+            actor=_fake_actor(),
+        )
+
+    db.rollback.assert_awaited_once()
+    db.commit.assert_not_awaited()
 
 
 @pytest.mark.asyncio

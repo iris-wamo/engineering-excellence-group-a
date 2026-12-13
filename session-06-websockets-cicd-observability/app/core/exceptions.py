@@ -85,6 +85,17 @@ class InvalidStatusTransitionError(AppHTTPException):
         )
 
 
+class ConcurrentTaskUpdateError(AppHTTPException):
+    """Raised when an optimistic task update conflicts with a newer revision."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=status.HTTP_409_CONFLICT,
+            code="TASK_CONCURRENT_MODIFICATION",
+            message="Task was modified by another request. Reload it and retry.",
+        )
+
+
 class NotAuthenticatedError(AppHTTPException):
     """Raised when the bearer token is missing, invalid, expired or names no user."""
 

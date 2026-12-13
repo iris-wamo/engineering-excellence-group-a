@@ -23,6 +23,10 @@ CI quality gate (checks, pinning, branch protection): [docs/ci-cd.md](docs/ci-cd
 Each ticket adds its own section and docs link below as it lands. The sections
 that follow describe the Session 5 baseline this session builds on.
 
+Session 6 real-time event contract, connection lifecycle and multi-instance
+Redis fan-out are documented in
+[docs/realtime-contract.md](docs/realtime-contract.md).
+
 ## Session 5: Background jobs (S5-08 to S5-10)
 
 - **Celery worker** (S5-08): `make celery-worker`, see [docs/s5-08-celery.md](docs/s5-08-celery.md).
@@ -84,7 +88,7 @@ pagination = PaginationParams(page=2, page_size=10)
 assert pagination.offset == 10
 ```
 
-Run `make run` (or `uv run uvicorn app.main:application`) to serve the outer ASGI wrapper. It adds `X-Request-ID` to successful and error responses while preserving the existing bearer-token protections. The inner `app.main:app` remains available for route registration, OpenAPI, and dependency overrides in tests.
+Run `make run` (or `uv run uvicorn app.main:application --ws websockets --ws-max-size 65536 --ws-ping-interval 20 --ws-ping-timeout 20`) to serve the outer ASGI wrapper. These WebSocket transport options enforce the message-size limit and ping/pong heartbeat. The wrapper adds `X-Request-ID` to successful and error responses while preserving the existing bearer-token protections. The inner `app.main:app` remains available for route registration, OpenAPI, and dependency overrides in tests.
 
 `make test-foundations` exercises the real HTTP adapters with isolated dependencies and requires no database services. Valid app settings are still required; the test setup supplies a test-only JWT key. The full application suite remains `make test`, using a migrated, dedicated test database. The standalone package's tests run in its own repository.
 
@@ -145,7 +149,7 @@ uv run alembic upgrade head
 ### 3. Start the Application
 
 ```bash
-uv run uvicorn app.main:application --reload --host 0.0.0.0 --port 8000
+uv run uvicorn app.main:application --reload --host 0.0.0.0 --port 8000 --ws websockets --ws-max-size 65536 --ws-ping-interval 20 --ws-ping-timeout 20
 ```
 
 Access API Documentation:

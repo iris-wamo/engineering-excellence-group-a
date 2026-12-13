@@ -9,6 +9,7 @@ from starlette.requests import Request
 
 from app.core.config import settings
 from app.core.redis import get_redis
+from app.events.websocket_fanout import WebSocketConnectionManager
 from app.main import app
 
 
@@ -33,6 +34,31 @@ async def test_lifespan_shares_one_client_and_closes_it():
     client.aclose.assert_awaited_once()
     with pytest.raises(RuntimeError, match="unavailable"):
         get_redis(request)
+
+
+@pytest.mark.asyncio
+async def test_lifespan_starts_one_fanout_and_closes_connections(monkeypatch):
+    client = AsyncMock()
+    started = asyncio.Event()
+    closed: list[bool] = []
+
+    async def run_subscriber(_self):
+        started.set()
+        await asyncio.Future()
+
+    async def close_connections(_self):
+        closed.append(True)
+
+    monkeypatch.setattr("app.core.redis.RedisTaskEventFanout.run", run_subscriber)
+    monkeypatch.setattr(WebSocketConnectionManager, "close_all", close_connections)
+    with patch("app.core.redis.Redis.from_url", return_value=client):
+        async with app.router.lifespan_context(app):
+            await asyncio.wait_for(started.wait(), timeout=1)
+            assert isinstance(app.state.websocket_manager, WebSocketConnectionManager)
+
+    assert closed == [True]
+    assert app.state.websocket_manager is None
+    client.aclose.assert_awaited_once()
 
 
 @pytest.mark.asyncio

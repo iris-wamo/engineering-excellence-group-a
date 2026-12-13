@@ -46,6 +46,16 @@ class Settings(BaseAppConfig):
     JWT_SECRET_KEY: str = Field(..., min_length=32)
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(30, ge=1)
+    WEBSOCKET_ALLOWED_ORIGINS: str = ""
+
+    @property
+    def websocket_allowed_origins(self) -> frozenset[str]:
+        """Configured exact origins allowed to open browser WebSockets."""
+        return frozenset(
+            origin.strip()
+            for origin in self.WEBSOCKET_ALLOWED_ORIGINS.split(",")
+            if origin.strip()
+        )
 
     # MongoDB Settings
     MONGO_HOST: str = Field("localhost", alias="MONGO_HOST")
