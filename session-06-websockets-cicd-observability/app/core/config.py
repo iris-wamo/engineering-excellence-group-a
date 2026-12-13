@@ -22,6 +22,9 @@ class Settings(BaseAppConfig):
     CELERY_TASK_TIME_LIMIT: int = Field(60, ge=1)
     CELERY_TASK_SOFT_TIME_LIMIT: int = Field(50, ge=1)
 
+    LOG_LEVEL: str = "INFO"
+    CELERY_METRICS_PORT: int = Field(9808, ge=0, le=65535)
+
     # Assignment notification job (S5-09). Fail the first N attempts of every
     # job with a transient error so retries are reproducible. 0 = disabled.
     NOTIFICATION_FAIL_FIRST_N: int = Field(0, ge=0)

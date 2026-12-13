@@ -8,6 +8,7 @@ and the (single) scheduler with:
 
 from celery import Celery
 
+import app.observability.celery_metrics  # noqa: F401
 from app.core.config import settings
 
 celery_app = Celery(
