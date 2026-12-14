@@ -124,8 +124,13 @@ test-foundations:
 redis-cli:
 	docker compose exec redis redis-cli
 
+PROMETHEUS_MULTIPROC_DIR ?= /tmp/taskflow-prometheus-celery
+CELERY_METRICS_PORT ?= 9808
+CELERY_METRICS_ENV = PROMETHEUS_MULTIPROC_DIR=$(PROMETHEUS_MULTIPROC_DIR) CELERY_METRICS_PORT=$(CELERY_METRICS_PORT)
+
 celery-worker:
-	uv run celery -A app.worker.celery_app worker --loglevel=INFO
+	rm -rf $(PROMETHEUS_MULTIPROC_DIR) && mkdir -p $(PROMETHEUS_MULTIPROC_DIR)
+	$(CELERY_METRICS_ENV) uv run celery -A app.worker.celery_app worker --loglevel=INFO
 
 celery-ping:
 	docker compose exec celery-worker uv run python -c "from app.worker.tasks import ping; print(ping.delay().get(timeout=10))"
@@ -156,7 +161,8 @@ stream-consumer:
 # S5-09: worker whose notification jobs fail their first N attempts (retry demo)
 FAIL_N ?= 2
 celery-worker-flaky:
-	NOTIFICATION_FAIL_FIRST_N=$(FAIL_N) uv run celery -A app.worker.celery_app worker --loglevel=INFO
+	rm -rf $(PROMETHEUS_MULTIPROC_DIR) && mkdir -p $(PROMETHEUS_MULTIPROC_DIR)
+	NOTIFICATION_FAIL_FIRST_N=$(FAIL_N) $(CELERY_METRICS_ENV) uv run celery -A app.worker.celery_app worker --loglevel=INFO
 
 # S5-09 demo driver: MODE=assign|wait|redeliver|queue (see docs/s5-09-assignment-notification.md)
 MODE ?= assign
@@ -179,3 +185,28 @@ celery-beat:
 STEP ?= status
 demo-reminders:
 	MODE=$(STEP) uv run python -m scripts.demo_unread_reminders
+
+.PHONY: metrics worker-metrics
+
+API_URL ?= http://localhost:8000
+metrics:
+	curl -fsS $(API_URL)/metrics
+
+worker-metrics:
+	curl -fsS http://localhost:$(CELERY_METRICS_PORT)/metrics
+
+.PHONY: obs-up obs-down slo-load
+
+OBS_COMPOSE = docker compose -f compose.yaml -f compose.observability.yaml
+
+obs-up:
+	$(OBS_COMPOSE) up --build
+
+obs-down:
+	$(OBS_COMPOSE) down
+
+RPS ?= 30
+DURATION ?= 120
+USERS ?= 10
+slo-load:
+	RPS=$(RPS) DURATION=$(DURATION) USERS=$(USERS) uv run --group load python -m scripts.slo_load

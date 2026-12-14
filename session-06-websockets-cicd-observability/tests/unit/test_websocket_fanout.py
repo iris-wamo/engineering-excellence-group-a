@@ -78,8 +78,8 @@ async def test_connection_lifecycle_logs_include_context(caplog):
     )
     assert formatter is not None
     formatted = formatter.format(records["disconnect"])
-    assert f"project_id={project_id}" in formatted
-    assert "close_code=4403" in formatted
+    assert str(project_id) in formatted
+    assert "4403" in formatted
 
 
 @pytest.mark.asyncio

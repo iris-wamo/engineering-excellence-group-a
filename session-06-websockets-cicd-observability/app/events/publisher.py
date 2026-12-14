@@ -10,11 +10,6 @@ from redis.asyncio import Redis
 from app.events.schemas import TaskEvent
 
 logger = logging.getLogger("taskflow.events")
-if not logger.handlers:
-    _handler = logging.StreamHandler()
-    _handler.setFormatter(logging.Formatter("%(levelname)s:     %(message)s"))
-    logger.addHandler(_handler)
-    logger.setLevel(logging.INFO)
 
 TASK_EVENTS_CHANNEL = "taskflow:events:task"
 TASK_EVENTS_STREAM = "taskflow:stream:task"

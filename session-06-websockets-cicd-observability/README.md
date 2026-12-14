@@ -27,6 +27,28 @@ Session 6 real-time event contract, connection lifecycle and multi-instance
 Redis fan-out are documented in
 [docs/realtime-contract.md](docs/realtime-contract.md).
 
+## Session 6: Structured logging and Prometheus metrics (S6-07)
+
+- **JSON logs** from the API and the Celery worker with `request_id`,
+  `user_id`/`project_id`, `operation`, `outcome`, `duration_ms` and
+  `error_category`; passwords, tokens and `Authorization` headers are redacted.
+- **`GET /metrics`** on the API: request count and latency histogram by route
+  template, method and status class (`make metrics`).
+- **Worker metrics** on `:9808/metrics`: task success/failure/retry counters
+  and a processing-time histogram (`make celery-worker`, `make worker-metrics`).
+- Metric list, labels and why unbounded labels are avoided:
+  [docs/observability.md](docs/observability.md).
+
+## Session 6: Tracing, dashboard, alerts and SLOs (S6-08)
+
+- **OpenTelemetry traces** for FastAPI, SQLAlchemy and Redis, with `trace_id`
+  in every log line (`TRACING_EXPORTER=console|otlp`).
+- **`make obs-up`**: Prometheus, Grafana (provisioned *TaskFlow overview*
+  dashboard on :3001) and Jaeger (:16686).
+- **SLO** for `GET /tasks/{task_id}`: p95 < 250 ms, errors < 1%, measured with
+  `make slo-load`; alert rules in `monitoring/prometheus/alerts.yml`.
+- Details and results: [docs/observability.md](docs/observability.md).
+
 ## Session 5: Background jobs (S5-08 to S5-10)
 
 - **Celery worker** (S5-08): `make celery-worker`, see [docs/s5-08-celery.md](docs/s5-08-celery.md).

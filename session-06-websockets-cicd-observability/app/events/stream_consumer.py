@@ -22,6 +22,7 @@ from redis.exceptions import ResponseError
 from app.core.config import settings
 from app.events.publisher import TASK_EVENTS_STREAM
 from app.events.schemas import TaskEvent
+from app.observability.structured_logging import configure_logging
 
 logger = logging.getLogger("taskflow.stream_consumer")
 
@@ -167,9 +168,7 @@ if __name__ == "__main__":
         help="exit after processing the first message, without acking it",
     )
     args = parser.parse_args()
-    logging.basicConfig(
-        level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
-    )
+    configure_logging(service="stream-consumer", level=settings.LOG_LEVEL)
     try:
         asyncio.run(main(args.crash_before_ack))
     except SimulatedCrashError as exc:

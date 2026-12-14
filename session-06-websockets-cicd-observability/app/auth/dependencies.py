@@ -20,6 +20,7 @@ from app.auth.roles import UserRole
 from app.auth.tokens import TokenValidationError, decode_access_token
 from app.core.exceptions import ForbiddenError, NotAuthenticatedError
 from app.models.user import User
+from app.observability.structured_logging import bind_log_context
 from app.repositories.user_repository import UserRepository
 
 # auto_error=False so a missing token raises our own 401 envelope.
@@ -45,6 +46,7 @@ async def get_current_user(
     user = await UserRepository.get_by_id(db, user_id)
     if user is None:
         raise NotAuthenticatedError("Invalid or expired token")
+    bind_log_context(user_id=str(user.id))
     return user
 
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import Field, field_validator, model_validator
 from taskflow_shared.config import BaseAppConfig
 
@@ -21,6 +23,12 @@ class Settings(BaseAppConfig):
     CELERY_RESULT_BACKEND: str = "redis://localhost:6379/2"
     CELERY_TASK_TIME_LIMIT: int = Field(60, ge=1)
     CELERY_TASK_SOFT_TIME_LIMIT: int = Field(50, ge=1)
+
+    LOG_LEVEL: str = "INFO"
+    TRACING_EXPORTER: Literal["none", "console", "otlp"] = "none"
+    TRACING_SERVICE_NAME: str = "taskflow-api"
+    CELERY_METRICS_PORT: int = Field(9808, ge=0, le=65535)
+    METRICS_TOKEN: str = ""
 
     # Assignment notification job (S5-09). Fail the first N attempts of every
     # job with a transient error so retries are reproducible. 0 = disabled.

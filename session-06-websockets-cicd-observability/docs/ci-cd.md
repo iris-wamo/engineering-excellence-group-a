@@ -160,6 +160,23 @@ Why two endpoints:
 
 The old `GET /health` is unchanged for existing callers.
 
+### Health checks for the worker, beat and Flower
+
+All services are built from the same image, so without their own check the
+Celery containers inherited the API's `HEALTHCHECK` and showed `unhealthy`
+while working. `compose.yaml` gives each one its own:
+
+| Service | Check | Unhealthy when |
+| --- | --- | --- |
+| `celery-worker` | `python -m app.worker.healthcheck worker`: Celery `ping` to its own node (`celery@<hostname>`), 5 s timeout | the worker does not answer through the broker |
+| `celery-beat` | `python -m app.worker.healthcheck beat`: a `celery beat` process is running | the scheduler process is gone |
+| `flower` | `GET http://127.0.0.1:5555/healthcheck` (no basic auth needed) | Flower stops answering |
+| `test` | disabled | one-off container |
+
+Beat has no endpoint and writes its schedule file only when an entry runs
+(hourly by default), so the file's age is not a usable signal. Tests:
+`tests/unit/test_worker_healthcheck.py`.
+
 ### How CI builds the image
 
 `.github/workflows/docker-image.yml` runs on every pull request into `dev` or

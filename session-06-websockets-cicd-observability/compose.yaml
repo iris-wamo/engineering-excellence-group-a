@@ -55,11 +55,22 @@ services:
       - CELERY_BROKER_URL=redis://redis:6379/1
       - CELERY_RESULT_BACKEND=redis://redis:6379/2
       - RUN_MIGRATIONS=false
+      - PROMETHEUS_MULTIPROC_DIR=/tmp/prometheus-celery
+    tmpfs:
+      - /tmp/prometheus-celery
+    ports:
+      - "127.0.0.1:9808:9808"
     command:
       [
         "uv", "run", "celery", "-A", "app.worker.celery_app",
         "worker", "--loglevel=INFO", "--concurrency=2", "--events",
       ]
+    healthcheck:
+      test: ["CMD", "/app/.venv/bin/python", "-m", "app.worker.healthcheck", "worker"]
+      interval: 30s
+      timeout: 15s
+      start_period: 30s
+      retries: 3
     # Warm shutdown waits for in-flight tasks; match the hard task time limit.
     stop_grace_period: 60s
     depends_on:
@@ -89,6 +100,12 @@ services:
         "uv", "run", "celery", "-A", "app.worker.celery_app",
         "beat", "--loglevel=INFO", "--schedule=/tmp/celerybeat-schedule",
       ]
+    healthcheck:
+      test: ["CMD", "/app/.venv/bin/python", "-m", "app.worker.healthcheck", "beat"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
     depends_on:
       redis:
         condition: service_healthy
@@ -113,6 +130,12 @@ services:
         "--address=0.0.0.0", "--port=5555",
         "--basic_auth=${FLOWER_BASIC_AUTH:?Set FLOWER_BASIC_AUTH in .env}",
       ]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5555/healthcheck', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
     ports:
       - "127.0.0.1:5555:5555"
     depends_on:
@@ -181,6 +204,8 @@ services:
       - ./app:/app/app
       - ./tests:/app/tests
     command: ["uv", "run", "pytest"]
+    healthcheck:
+      disable: true
     profiles:
       - test
 
