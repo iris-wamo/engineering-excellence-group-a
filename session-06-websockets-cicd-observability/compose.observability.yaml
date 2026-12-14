@@ -1,0 +1,59 @@
+services:
+  api:
+    environment:
+      - TRACING_EXPORTER=otlp
+      - TRACING_SERVICE_NAME=taskflow-api
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318
+
+  api-2:
+    environment:
+      - TRACING_EXPORTER=otlp
+      - TRACING_SERVICE_NAME=taskflow-api
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=2d
+      - --web.enable-lifecycle
+    volumes:
+      - ./monitoring/prometheus:/etc/prometheus:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+    depends_on:
+      - api
+      - api-2
+      - celery-worker
+      - blackbox
+
+  blackbox:
+    image: prom/blackbox-exporter:v0.27.0
+    command:
+      - --config.file=/etc/blackbox/blackbox.yml
+    volumes:
+      - ./monitoring/blackbox:/etc/blackbox:ro
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in .env}
+      - GF_AUTH_ANONYMOUS_ENABLED=true
+      - GF_AUTH_ANONYMOUS_ORG_ROLE=Viewer
+      - GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/var/lib/grafana/dashboards/taskflow-overview.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:3001:3000"
+    depends_on:
+      - prometheus
+      - jaeger
+
+  jaeger:
+    image: jaegertracing/jaeger:2.8.0
+    environment:
+      - JAEGER_LISTEN_HOST=0.0.0.0
+    ports:
+      - "127.0.0.1:16686:16686"

@@ -1,4 +1,4 @@
-# Observability: structured logs and Prometheus metrics (S6-07)
+# Observability: logs, metrics, traces, dashboard and SLOs (S6-07, S6-08)
 
 Ticket: [#64 S6-07](https://github.com/iris-wamo/engineering-excellence-group-a/issues/64).
 Builds on `RequestIDMiddleware` from `taskflow_shared.logging` and on the
@@ -141,15 +141,8 @@ make celery-worker
 make worker-metrics
 ```
 
-Prometheus scrape config for S6-08:
-
-```yaml
-scrape_configs:
-  - job_name: taskflow-api
-    static_configs: [{targets: ["api:8000"]}]
-  - job_name: taskflow-worker
-    static_configs: [{targets: ["celery-worker:9808"]}]
-```
+Prometheus scrapes both endpoints with `monitoring/prometheus/prometheus.yml`
+(see [Dashboard](#dashboard-prometheus-and-grafana)).
 
 Without `PROMETHEUS_MULTIPROC_DIR`, only a `--pool=solo` or `--pool=threads`
 worker reports task metrics correctly. The directory must start empty for
@@ -182,6 +175,186 @@ shared `request_id` links a metric spike to the requests behind it.
 `tests/unit/test_http_observability.py::test_api_exposes_metrics_endpoint_without_ids_in_labels`
 checks that an ID from a request path never appears in `/metrics`.
 
+## Tracing (S6-08)
+
+Ticket: [#65 S6-08](https://github.com/iris-wamo/engineering-excellence-group-a/issues/65).
+Code: `app/observability/tracing.py`, wired in `app/main.py`.
+
+OpenTelemetry instruments:
+
+- **FastAPI**: one `SERVER` span per request, named by route template
+  (`PATCH /tasks/{task_id}/status`). `/metrics` and the health probes are
+  not traced.
+- **SQLAlchemy**: one `CLIENT` span per query, with the SQL statement and
+  bind placeholders (`$1::UUID`), never the bound values.
+- **Redis**: one span per command; arguments are masked (`XADD ? ? ?`).
+- **Service layer**: `@traced("TaskService.update_task_status")` adds an
+  `INTERNAL` span with `taskflow.task_id`, `taskflow.project_id`,
+  `taskflow.status.from` and `taskflow.status.to`. A failure sets the span
+  status to `ERROR` and `error.type`; the exception message is not recorded.
+
+A status update therefore produces one trace:
+
+```text
+PATCH /tasks/{task_id}/status                      SERVER
+ ├─ SELECT "user" ...                              postgresql (auth)
+ └─ TaskService.update_task_status                 INTERNAL
+     ├─ SELECT task ... / SELECT project_member ...
+     ├─ UPDATE task SET revision=..., status=...
+     ├─ INSERT INTO task_status_history ...
+     ├─ INSERT INTO activity_log ...
+     └─ XADD / PUBLISH                             redis (task event)
+```
+
+Every JSON log line written inside a span gets `trace_id` and `span_id`, and
+the `http_request` line carries the request's `trace_id`, so a log line leads
+straight to its trace in Jaeger (search by Trace ID).
+
+| Setting | Values | Default |
+| --- | --- | --- |
+| `TRACING_EXPORTER` | `none`, `console` (spans printed to stdout), `otlp` | `none` |
+| `TRACING_SERVICE_NAME` | service name shown in Jaeger | `taskflow-api` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP/HTTP collector, used when `otlp` | `http://localhost:4318` |
+
+With `none`, spans are still created (so logs keep their `trace_id`) but not
+exported. To see a trace without Docker:
+
+```bash
+TRACING_EXPORTER=console make run
+curl -X PATCH localhost:8000/tasks/<id>/status -H "Authorization: Bearer <token>" \
+  -H 'Content-Type: application/json' -d '{"status": "in_progress"}'
+```
+
+With the observability stack running (`make obs-up`), open Jaeger at
+<http://localhost:16686>, service `taskflow-api`. Test:
+`tests/integration/test_tracing.py`.
+
+### Propagating trace context into Celery and Redis work
+
+Not implemented (stretch). Today a Celery job and a Redis stream consumer start
+a new trace; they are linked to the API request only through `request_id`.
+To continue the same trace:
+
+1. **Celery.** Add `opentelemetry-instrumentation-celery` and call
+   `CeleryInstrumentor().instrument()` in the `worker_process_init` signal (once
+   per prefork child, after the fork, together with a `TracerProvider` whose
+   exporter is created in the child). On the API side the same instrumentor
+   injects the W3C `traceparent` header into the task message on
+   `before_task_publish`; the worker extracts it on `task_prerun`, so
+   `run/taskflow.send_assignment_notification` becomes a child of the
+   `PATCH /tasks/{task_id}/assign` span. This sits next to the existing
+   `taskflow_request_id` header in `app/observability/celery_metrics.py`.
+2. **Redis Pub/Sub and Streams.** Messages have no headers, so put the context
+   in the payload: in `app/events/publisher.py` call
+   `opentelemetry.propagate.inject(carrier)` and add `carrier["traceparent"]`
+   to the event envelope; in the consumer, `ctx = propagate.extract(event)` and
+   start the handling span with `tracer.start_as_current_span("handle task
+   event", context=ctx, kind=SpanKind.CONSUMER)`. For long-lived consumers a
+   span *link* to the producer is often clearer than a parent/child relation.
+3. **Sampling.** Keep the default parent-based sampler so the worker follows
+   the API's sampling decision instead of sampling again.
+
+## Dashboard: Prometheus and Grafana
+
+```bash
+# .env needs GRAFANA_ADMIN_PASSWORD (see .env.example)
+make obs-up      # compose.yaml + compose.observability.yaml
+make obs-down
+```
+
+| Service | URL | What |
+| --- | --- | --- |
+| Grafana | <http://localhost:3001> | dashboard **TaskFlow overview** (home page, anonymous view; `admin` / `GRAFANA_ADMIN_PASSWORD` to edit) |
+| Prometheus | <http://localhost:9090> | targets, queries, **Alerts** tab |
+| Jaeger | <http://localhost:16686> | traces from both API instances (`TRACING_EXPORTER=otlp`) |
+
+Files:
+
+| File | Purpose |
+| --- | --- |
+| `compose.observability.yaml` | Prometheus, Grafana, Jaeger, blackbox exporter; switches the API to OTLP tracing |
+| `monitoring/prometheus/prometheus.yml` | scrapes `api:8000`, `api-2:8000`, `celery-worker:9808` and probes `/health/ready` through the blackbox exporter |
+| `monitoring/prometheus/alerts.yml` | alert rules (below) |
+| `monitoring/blackbox/blackbox.yml` | `http_2xx` probe module used for readiness |
+| `monitoring/grafana/provisioning/` | Prometheus and Jaeger data sources, dashboard provider |
+| `monitoring/grafana/dashboards/taskflow-overview.json` | the dashboard, loaded at startup (read-only in the UI; edit the JSON) |
+
+Panels: request rate, 5xx error rate, p95 latency, live WebSocket connections,
+ready API instances, worker up, Celery failures (1h), firing alerts; then
+request rate by route, error rate by status class, p95 latency by route, the
+SLO panel for `GET /tasks/{task_id}` with the 250 ms line, WebSocket
+connections per instance and messages sent/dropped, Celery failures and
+retries, Celery throughput, Celery p95 duration, and readiness probe results.
+`tests/unit/test_monitoring_config.py` fails if a panel or alert uses a
+metric name the app does not export.
+
+The readiness probe goes through the blackbox exporter because `/health/ready`
+returns JSON, not Prometheus metrics: `probe_success` is 1 while it answers 200.
+
+## SLOs
+
+Representative endpoint: **`GET /tasks/{task_id}`**, the most frequent
+authenticated read (token check, project-membership check, one task query).
+
+| SLO | Target | Measured at 30 req/s | Measured at 100 req/s |
+| --- | --- | --- | --- |
+| p95 latency (server, `http_request_duration_seconds`) | **< 250 ms** | **25 ms** ✅ | 155 ms ✅ |
+| Error rate (5xx share) | **< 1%** | **0.00%** (0 / 3600) ✅ | 0.00% (0 / 5923) ✅ |
+
+Observed samples:
+
+| Run | Load | Requests | Failures | Achieved | Client p50 / p95 / p99 / max | Server p95 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 (SLO run) | 30 req/s for 120 s, 10 users | 3600 | 0 | 30.1 req/s | 13 / 20 / 96 / 374 ms | 25 ms |
+| 2 (headroom) | 100 req/s for 60 s, 25 users | 5923 | 0 | 98.7 req/s | 13 / 130 / 390 / 580 ms | 155 ms |
+
+How it was measured: locust (`scripts/locustfile_slo.py`) with
+`constant_throughput` per user, so the request rate is fixed, against one
+Uvicorn process (`app.main:application`, JSON logging at `INFO`, tracing on
+with exporter `none`) backed by PostgreSQL 16 and Redis, on a 2 vCPU Linux
+machine that also ran locust. Each request reads one of 50 seeded tasks as a
+project member. "Server p95" is computed from the `http_request_duration_seconds`
+histogram delta (before/after the run) of `/metrics`, i.e. the same data
+the dashboard and alerts use; it is interpolated inside the histogram buckets
+(25 ms, 50 ms, 100 ms, 250 ms ...), so it is coarser than the client numbers.
+Client numbers include the local network hop and locust itself.
+
+Reading the result: at 30 req/s the endpoint uses about a tenth of its latency
+budget. At 100 req/s on two shared cores the tail grows (p99 390 ms) but the
+p95 target still holds; the next bottleneck is CPU in the single Uvicorn
+process, not the database.
+
+Reproduce (API running against a migrated database):
+
+```bash
+make slo-load                                   # 30 req/s for 120 s
+RPS=100 DURATION=60 USERS=25 make slo-load
+OUT=slo.json make slo-load                      # also write the JSON summary
+```
+
+## Alerts
+
+`monitoring/prometheus/alerts.yml`, evaluated every 15 s. They show in the
+Prometheus **Alerts** tab and in the dashboard's *Firing alerts* stat (no
+Alertmanager is configured, so nothing is sent).
+
+| Alert | Condition | For | Severity |
+| --- | --- | --- | --- |
+| `TaskflowApiHighErrorRate` | 5xx share of API requests > 5% | 5m | critical |
+| `TaskflowApiHighLatency` | API p95 > 1 s | 10m | warning |
+| `TaskflowTaskReadSloErrorRate` | `GET /tasks/{task_id}` 5xx share > 1% (SLO) | 5m | warning |
+| `TaskflowTaskReadSloLatency` | `GET /tasks/{task_id}` p95 > 250 ms (SLO) | 5m | warning |
+| `TaskflowApiNotReady` | `/health/ready` not 200 (`probe_success == 0`) | 1m | critical |
+| `TaskflowApiDown` | API `/metrics` cannot be scraped | 1m | critical |
+| `TaskflowWorkerDown` | worker `:9808/metrics` cannot be scraped | 2m | critical |
+| `TaskflowCeleryTaskFailures` | any task failed for good in 10 minutes | – | warning |
+| `TaskflowCeleryRetrySpike` | > 10 retries per minute for one task | 10m | warning |
+
+`/metrics` and the health routes are excluded from the API-wide error and
+latency rules so scrapes and probes do not dilute them. The SLO alerts fire
+before the API-wide ones because their thresholds are tighter; the `for:`
+durations stop a single slow scrape interval from paging anyone.
+
 ## Demo
 
 ```bash
@@ -191,4 +364,16 @@ docker compose logs api | grep demo-1            # JSON request line, 401, unaut
 make metrics | grep http_requests_total          # route="/tasks/{task_id}", status_class="4xx"
 make demo-notification                           # enqueues assignment notifications
 make worker-metrics | grep celery_task_          # succeeded / retried / failed counters
+```
+
+Tracing, dashboard and alerts:
+
+```bash
+make obs-up                                      # app + Prometheus, Grafana, Jaeger
+make slo-load                                    # traffic for the dashboard
+# Grafana :3001 -> TaskFlow overview; Jaeger :16686 -> service taskflow-api
+docker compose logs api | grep http_request      # copy a trace_id, search it in Jaeger
+docker compose stop redis                        # ~1 min later: TaskflowApiNotReady firing
+docker compose start redis                       # alert resolves
+docker compose stop celery-worker                # ~2 min later: TaskflowWorkerDown firing
 ```

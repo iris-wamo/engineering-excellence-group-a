@@ -154,3 +154,20 @@ def test_configure_logging_is_idempotent_and_json():
         assert logging.getLogger("uvicorn.access").level == logging.WARNING
     finally:
         root.setLevel(previous_level)
+
+
+def test_log_lines_inside_a_span_carry_trace_and_span_ids(json_logger):
+    from opentelemetry.sdk.trace import TracerProvider
+
+    logger, stream = json_logger
+    tracer = TracerProvider().get_tracer("tests")
+
+    with tracer.start_as_current_span("work") as span:
+        logger.info("inside span")
+    logger.info("outside span")
+
+    inside, outside = _lines(stream)
+    context = span.get_span_context()
+    assert inside["trace_id"] == format(context.trace_id, "032x")
+    assert inside["span_id"] == format(context.span_id, "016x")
+    assert "trace_id" not in outside

@@ -15,8 +15,10 @@ from app.core.logging_config import (
     configure_uvicorn_query_token_redaction,
 )
 from app.core.redis import redis_lifespan
+from app.db.database import engine
 from app.observability.http import ObservabilityMiddleware
 from app.observability.structured_logging import configure_logging
+from app.observability.tracing import configure_tracer_provider, instrument_api
 
 configure_uvicorn_query_token_redaction()
 configure_taskflow_websocket_logging()
@@ -40,6 +42,11 @@ app.include_router(projects_router)
 app.include_router(imports_router)
 app.include_router(websockets_router)
 app.include_router(metrics_router)
+
+configure_tracer_provider(
+    settings.TRACING_SERVICE_NAME, app.version, settings.TRACING_EXPORTER
+)
+instrument_api(app, engine)
 
 
 @app.get("/health", tags=["health"])

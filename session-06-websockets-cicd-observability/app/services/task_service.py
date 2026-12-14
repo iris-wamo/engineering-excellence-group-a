@@ -31,6 +31,7 @@ from app.models.task import Task, TaskPriority, TaskStatus
 from app.models.task_assignment_history import TaskAssignmentHistory
 from app.models.task_status_history import TaskStatusHistory
 from app.models.user import User
+from app.observability.tracing import set_span_attributes, traced
 from app.repositories.activity_log_repository import ActivityLogRepository
 from app.repositories.notification_repository import NotificationRepository
 from app.repositories.project_repository import ProjectRepository
@@ -308,6 +309,7 @@ class TaskService:
         raise StatusChangeForbiddenError()
 
     @staticmethod
+    @traced("TaskService.update_task_status")
     async def update_task_status(
         db: AsyncSession,
         task_id: UUID,
@@ -331,6 +333,14 @@ class TaskService:
             raise TaskNotFoundError()
 
         target_status = _STATUS_TO_MODEL[payload.status]
+        set_span_attributes(
+            **{
+                "taskflow.task_id": task.id,
+                "taskflow.project_id": task.project_id,
+                "taskflow.status.from": task.status.value,
+                "taskflow.status.to": target_status.value,
+            }
+        )
         await TaskService._ensure_can_change_status(db, task, actor, target_status)
 
         prev_status = task.status
