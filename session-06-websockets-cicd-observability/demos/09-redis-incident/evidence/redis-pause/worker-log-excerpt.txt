@@ -1,0 +1,7 @@
+Celery worker log excerpt. Outage window 10:02:53Z to 10:04:55Z (UTC).
+
+Non-INFO lines during the outage: {}
+
+{"timestamp": "2026-12-14T10:04:55.767Z", "level": "INFO", "logger": "taskflow.celery", "service": "worker", "message": "task taskflow.send_assignment_notification success", "request_id": "ba77fc342ad8457fb0257f0f5a24a146", "celery_task_id": "156be1d7-23d7-4e30-85c3-5be91f0709c4", "celery_task_name": "taskflow.send_assignment_notification", "attempt": 1, "event": "celery_task", "operation": "taskflow.send_assignment_notification", "outcome": "success", "duration_ms": 54.36}
+{"timestamp": "2026-12-14T10:04:55.867Z", "level": "INFO", "logger": "taskflow.celery", "service": "worker", "message": "task taskflow.send_assignment_notification success", "request_id": "724f08c062ea42dda390a7dac9cfd160", "celery_task_id": "4e256e66-0a35-49b2-8fda-da05688d29be", "celery_task_name": "taskflow.send_assignment_notification", "attempt": 1, "event": "celery_task", "operation": "taskflow.send_assignment_notification", "outcome": "success", "duration_ms": 55.63}
+{"timestamp": "2026-12-14T10:04:55.918Z", "level": "INFO", "logger": "taskflow.celery", "service": "worker", "message": "task taskflow.send_assignment_notification success", "request_id": "91f25fca473d46708787953f6f1ca15b", "celery_task_id": "88dd709a-dd1e-41a7-986e-dc2494b1e6f4", "celery_task_name": "taskflow.send_assignment_notification", "attempt": 1, "event": "celery_task", "operation": "taskflow.send_assignment_notification", "outcome": "success", "duration_ms": 47.36}

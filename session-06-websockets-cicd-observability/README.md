@@ -49,6 +49,14 @@ Redis fan-out are documented in
   `make slo-load`; alert rules in `monitoring/prometheus/alerts.yml`.
 - Details and results: [docs/observability.md](docs/observability.md).
 
+## Session 6: Redis-unavailable incident (S6-09)
+
+- **`make incident-run`**: baseline, Redis outage and recovery with real user
+  actions; `make incident-redis-down` / `make incident-restore` to do it by hand.
+- Incident summary (timeline, impact, diagnosis, detection, review):
+  [docs/incident-redis-down.md](docs/incident-redis-down.md); demo runbook and
+  evidence: [demos/09-redis-incident](demos/09-redis-incident/demo.md).
+
 ## Session 5: Background jobs (S5-08 to S5-10)
 
 - **Celery worker** (S5-08): `make celery-worker`, see [docs/s5-08-celery.md](docs/s5-08-celery.md).
