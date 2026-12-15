@@ -1,23 +1,28 @@
 # Docker image (S6-02): build the API image, start it against real Postgres and
 # Redis, and fail unless /health/ready returns 200. Pull requests only build
-# and test; a merge to dev also pushes the image to GHCR for linux/amd64 and
-# linux/arm64, tagged with the commit SHA and the app version from
-# pyproject.toml, then deploys that SHA to staging (S6-03).
+# and test. A merge to dev or main also pushes the image to GHCR for
+# linux/amd64 and linux/arm64, tagged with the commit SHA and the app version
+# from pyproject.toml. Then:
+#   dev   deploys that SHA to staging (S6-03)
+#   main  waits for approval in `iris-approval`, then asks Iris (production) to
+#         run that image digest (docs/release.md, "Production on Iris")
 name: Docker image
 
 on:
   pull_request:
     branches: [dev, main]
   push:
-    branches: [dev]
+    branches: [dev, main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# A newer commit cancels an older run on the same branch, except on main: a
+# release waiting for approval there is never silently dropped.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   SESSION_DIR: session-06-websockets-cicd-observability
@@ -30,9 +35,11 @@ jobs:
     timeout-minutes: 30
     outputs:
       tag: ${{ steps.version.outputs.sha_tag }}
+      # repo@sha256:... of the pushed image: what Iris is asked to run
+      image: ${{ env.IMAGE_NAME }}@${{ steps.push.outputs.digest }}
     permissions:
       contents: read
-      packages: write # push to GHCR (only used on push to dev)
+      packages: write # push to GHCR (only used on push to dev or main)
 
     services:
       postgres:
@@ -142,7 +149,7 @@ jobs:
         run: docker logs smoke || true
 
       - name: Log in to GHCR
-        if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+        if: github.event_name == 'push'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -150,16 +157,17 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       # arm64 (Apple Silicon, Graviton) is built under QEMU emulation, so only
-      # on dev pushes, never on PRs. amd64 comes from the cache of the image
+      # on pushes to dev or main, never on PRs. amd64 comes from the cache of the image
       # that just passed the smoke test.
       - name: Set up QEMU for arm64
-        if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+        if: github.event_name == 'push'
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
           platforms: arm64
 
       - name: Push multi-arch image (amd64 + arm64)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+        id: push
+        if: github.event_name == 'push'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ env.SESSION_DIR }}
@@ -175,7 +183,7 @@ jobs:
         if: success()
         env:
           TAGS: ${{ steps.meta.outputs.tags }}
-          PUSHED: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
+          PUSHED: ${{ github.event_name == 'push' }}
         run: |
           {
             echo "### Docker image"
@@ -204,3 +212,42 @@ jobs:
     secrets: inherit
     with:
       tag: ${{ needs.image.outputs.tag }}
+
+  # Production: asks Iris (the self-hosted platform) to run the image just
+  # pushed from main. It holds no secrets and deploys nothing itself. After
+  # approval in `iris-approval` it records a GitHub Deployment (environment
+  # `iris`) with the image digest; the deploy agent on Iris picks it up within a
+  # minute, migrates, starts it, checks /version and an anonymous 401, and
+  # reports the result under Code -> Deployments -> iris. The agent accepts it
+  # only from an approved push run of this workflow on main, for the commit
+  # the image was built from (GIT_SHA).
+  request-iris-deploy:
+    name: Request the Iris deploy
+    needs: image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: iris-approval
+    permissions:
+      deployments: write
+    steps:
+      - name: Create the deploy request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ${{ needs.image.outputs.image }}
+        run: |
+          case "$IMAGE" in
+            *@sha256:*) ;;
+            *) echo "::error::No pushed image digest: $IMAGE"; exit 1 ;;
+          esac
+          jq -n --arg ref "$GITHUB_SHA" --arg image "$IMAGE" --argjson run "$GITHUB_RUN_ID" \
+            '{ref: $ref, environment: "iris", auto_merge: false, required_contexts: [],
+              description: "Iris deploy request",
+              payload: {image: $image, run_id: $run, rollback: false}}' \
+            | gh api "repos/$GITHUB_REPOSITORY/deployments" --input - \
+                --jq '"Deployment \(.id) for \(.sha)"'
+          {
+            echo "### Iris"
+            echo "Requested \`$IMAGE\`. The Iris deploy agent picks it up within a minute;"
+            echo "result: https://github.com/$GITHUB_REPOSITORY/deployments/iris"
+          } >> "$GITHUB_STEP_SUMMARY"
