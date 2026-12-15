@@ -299,6 +299,41 @@ A staging release of an already-pulled image took **17 s** to become ready
 - Anything about the WebSocket fan-out across real instances, or the workers,
   beyond what the tests simulate.
 
+## Production on Iris
+
+Iris is the self-hosted platform where production runs. Staging follows `dev`;
+production follows `main`, so merging `dev` into `main` is the deliberate
+"promote to production" step.
+
+```
+merge to main ──▶ Docker image workflow: build, smoke test, push
+                                   │  ghcr.io/iris-wamo/taskflow-api-group-a@sha256:<digest>
+                                   ▼
+                 "Request the Iris deploy" waits for approval (iris-approval)
+                                   │  records a GitHub Deployment (environment "iris")
+                                   ▼
+        Iris deploy agent (polls about once a minute, on the Iris machine)
+          checks the request, pulls the digest, migrates, starts the stack,
+          checks /version (git_sha = the commit) and an anonymous 401,
+          reports success or failure; a failed release is replaced by the last good one
+```
+
+- **No secrets in GitHub for production.** The job only has `deployments: write`.
+  Database passwords and `JWT_SECRET_KEY` live in an env file on Iris.
+- **What the agent accepts:** a request created by GitHub Actions during an
+  approved `push` run of `.github/workflows/docker-image.yml` on `main`, for the
+  commit that run built, with an image from `ghcr.io/iris-wamo/taskflow-api-group-a`
+  pinned by digest. Each run can request once.
+- **Approving:** Actions -> the run -> "Review deployments" -> `iris-approval`.
+  Reject a request you don't want released.
+- **Result:** Code -> Deployments -> `iris` (success, failure with the reason,
+  or error if the request was rejected).
+- **Rolling back by hand:** on Iris, `deploy-agent/iris-deploy.py rollback eng-exc-a`.
+
+One-time setup (tracked in #87): the `iris-approval` environment (required
+reviewer, `main` only) and Group A's entry in the iris-platform repo
+(`teams.toml`, compose file, nginx).
+
 ## What would change for a real production deployment
 
 | Simulation | Production |
