@@ -18,8 +18,10 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import create_async_engine
+from taskflow_shared.config import AppEnvironment
 
 from app.api.v1.routes import health
+from app.core.config import settings
 from app.main import app
 
 PYPROJECT = Path(__file__).resolve().parents[2] / "pyproject.toml"
@@ -76,6 +78,32 @@ async def test_live_is_ok_without_any_dependency(client, monkeypatch):
         "version": app.version,
         "commit": "abc1234",
     }
+
+
+@pytest.mark.asyncio
+async def test_version_reports_commit_and_environment(client, monkeypatch):
+    monkeypatch.setenv("GIT_SHA", "abc1234")
+    monkeypatch.setattr(settings, "ENVIRONMENT", AppEnvironment.PRODUCTION)
+    app.state.redis = None
+
+    response = await client.get("/version")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "version": app.version,
+        "git_sha": "abc1234",
+        "environment": "production",
+    }
+
+
+@pytest.mark.asyncio
+async def test_version_says_unknown_when_run_from_source(client, monkeypatch):
+    monkeypatch.delenv("GIT_SHA", raising=False)
+
+    response = await client.get("/version")
+
+    assert response.status_code == 200
+    assert response.json()["git_sha"] == "unknown"
 
 
 @pytest.mark.asyncio
