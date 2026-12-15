@@ -1,0 +1,5 @@
+ reminder_rows | reminder_notifications | orphan_notifications | duplicate_windows 
+---------------+------------------------+----------------------+-------------------
+           923 |                    923 |                    0 |                 0
+(1 row)
+

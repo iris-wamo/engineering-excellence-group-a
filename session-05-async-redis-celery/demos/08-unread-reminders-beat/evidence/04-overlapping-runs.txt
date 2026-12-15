@@ -1,0 +1,10 @@
+[13:41:13] enqueued 3 runs at once
+  run 1: {'status': 'completed', 'sent': 0, 'duplicates': 0, 'run_id': '0403e2ee'}
+  run 2: {'status': 'skipped', 'reason': 'lock_held', 'run_id': 'cede80d5'}
+  run 3: {'status': 'completed', 'sent': 0, 'duplicates': 0, 'run_id': '4645057d'}
+--- worker log ---
+13:41:13,577 SpawnPoolWorker-2 unread_reminders run_id=0403e2ee event=started key=taskflow:lock:unread_reminders ttl=90s
+13:41:13,586 SpawnPoolWorker-1 unread_reminders run_id=cede80d5 event=skipped reason=lock_held key=taskflow:lock:unread_reminders
+13:41:13,605 SpawnPoolWorker-2 unread_reminders run_id=0403e2ee event=completed candidates=0 sent=0 duplicates=0 failed=0 batches=0 window_start=2026-12-01T08:40:00 duration_ms=27.9
+13:41:13,613 SpawnPoolWorker-2 unread_reminders run_id=4645057d event=started key=taskflow:lock:unread_reminders ttl=90s
+13:41:13,640 SpawnPoolWorker-2 unread_reminders run_id=4645057d event=completed candidates=0 sent=0 duplicates=0 failed=0 batches=0 window_start=2026-12-01T08:40:00 duration_ms=27.0

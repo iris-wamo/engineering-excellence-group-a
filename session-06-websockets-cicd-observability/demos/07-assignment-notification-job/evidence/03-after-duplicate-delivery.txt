@@ -1,0 +1,4 @@
+[21:02:50] re-sent job for history 682d45bf… -> {'status': 'duplicate', 'assignment_history_id': '682d45bf-8aea-4ccd-96b5-5edb4f8722d8', 'attempts': 1, 'notification_id': None}
+[21:02:51] re-sent job for history 7a408231… -> {'status': 'duplicate', 'assignment_history_id': '7a408231-47cc-4cfa-9e40-e98f7f5c74e8', 'attempts': 1, 'notification_id': None}
+[21:02:51] re-sent job for history cd20027c… -> {'status': 'duplicate', 'assignment_history_id': 'cd20027c-b577-495a-9e7a-5daed0aa2012', 'attempts': 1, 'notification_id': None}
+[21:02:51] notification rows before=3 after=3 (must be equal)

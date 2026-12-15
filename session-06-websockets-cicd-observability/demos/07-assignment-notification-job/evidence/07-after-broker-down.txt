@@ -1,0 +1,19 @@
+[21:05:46] redis container stopped (broker + cache down)
+[21:05:49] queue depth before: unavailable (broker down)
+[21:05:49] POST /tasks/73e2b7f0…/assign -> 200 in  615.1 ms  notification_queued=False  'notification' in body=False  history=75be3ab9…
+[21:05:50] POST /tasks/674a4873…/assign -> 200 in  548.4 ms  notification_queued=False  'notification' in body=False  history=1f0da8f4…
+[21:05:50] POST /tasks/7525cbec…/assign -> 200 in  546.9 ms  notification_queued=False  'notification' in body=False  history=d97b9535…
+[21:05:51] POST /tasks/780ac9e5…/assign -> 200 in  598.2 ms  notification_queued=False  'notification' in body=False  history=d236c1a6…
+[21:05:51] queue depth after: unavailable (broker down)
+--- API log ---
+assignment notification 75be3ab9-ec3e-4abf-b722-12880e6341db NOT queued: TimeoutError()
+assignment notification 1f0da8f4-7dc6-45b9-8ccb-1eaa587383ac NOT queued: TimeoutError()
+assignment notification d97b9535-fb88-4609-8611-be71cccd15ff NOT queued: TimeoutError()
+assignment notification d236c1a6-5c76-4aa3-9777-7c99d734fe3e NOT queued: TimeoutError()
+[21:05:54] redis started again
+[after redis back] [21:05:56] queue depth before: 0
+[after redis back] [21:05:56] POST /tasks/4219d64c…/assign -> 200 in   17.4 ms  notification_queued=True  'notification' in body=False  history=d0ab99f8…
+[after redis back] [21:05:56] queue depth after: 0
+[after redis back] [21:05:57] +  0.6s notification for history d0ab99f8…: "You have been assigned to task 'Demo task 1 (a1d5ef)' by Demo Lead a1d5ef."
+[after redis back] [21:05:57] 1/1 notifications written; queue depth 0
+[check] notifications later written for the 4 'NOT queued' assignments: 4/4 (Celery's publish retry in the abandoned thread delivered once Redis returned; idempotent job makes this safe)

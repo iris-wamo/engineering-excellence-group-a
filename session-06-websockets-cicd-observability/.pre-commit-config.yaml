@@ -1,0 +1,69 @@
+# Pre-commit hooks for session-06-websockets-cicd-observability.
+#
+# Installed automatically by `make install` (or `make hooks`).
+# - pre-commit: every commit touching this session is blocked until ruff + mypy pass.
+# - pre-push:   every push touching this session is blocked until pytest passes
+#               (needs .env plus PostgreSQL/MongoDB running, e.g. `make docker-up`)
+#               and pip-audit finds no known vulnerabilities in locked dependencies.
+#
+# Hooks run through `uv run` so they use the exact tool versions pinned in
+# uv.lock and can resolve project dependencies (e.g. taskflow-shared).
+# Paths in `files` are relative to the git repository root.
+
+default_install_hook_types: [pre-commit, pre-push]
+default_stages: [pre-commit]
+
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check (session-06)
+        entry: bash -c 'cd session-06-websockets-cicd-observability && uv run ruff check --fix .'
+        language: system
+        files: ^session-06-websockets-cicd-observability/.*\.py$
+        pass_filenames: false
+
+      - id: ruff-format
+        name: ruff format (session-06)
+        entry: bash -c 'cd session-06-websockets-cicd-observability && uv run ruff format .'
+        language: system
+        files: ^session-06-websockets-cicd-observability/.*\.py$
+        pass_filenames: false
+
+      - id: mypy
+        name: mypy (session-06)
+        entry: bash -c 'cd session-06-websockets-cicd-observability && uv run mypy app'
+        language: system
+        files: ^session-06-websockets-cicd-observability/.*\.py$
+        pass_filenames: false
+
+      # pre-commit buffers hook output until the hook ends, so a long test run
+      # looks frozen. When a terminal is attached, stream pytest straight to it to
+      # show live progress; otherwise (IDE Git UI, CI) fall back to captured output.
+      # The pytest exit code still decides whether the push is blocked.
+      - id: pytest
+        name: pytest (session-06)
+        entry: >-
+          bash -c 'cd session-06-websockets-cicd-observability &&
+          if { : >/dev/tty; } 2>/dev/null; then
+          printf "\n" >/dev/tty; uv run pytest -q --color=yes >/dev/tty 2>&1;
+          else uv run pytest -q; fi'
+        language: system
+        files: ^session-06-websockets-cicd-observability/
+        pass_filenames: false
+        stages: [pre-push]
+
+      # Same check as the "Dependency audit" CI job. taskflow-shared is a
+      # GitHub tarball (not on PyPI), so it has no advisory data and is excluded.
+      - id: pip-audit
+        name: pip-audit (session-06)
+        entry: >-
+          bash -c 'cd session-06-websockets-cicd-observability
+          && req=$(mktemp) && trap "rm -f $req" EXIT
+          && uv export --frozen --no-dev --no-hashes --no-emit-project
+          --no-emit-package taskflow-shared -q -o "$req"
+          && uvx pip-audit -r "$req" --no-deps --disable-pip --strict --progress-spinner off'
+        language: system
+        files: ^session-06-websockets-cicd-observability/
+        pass_filenames: false
+        stages: [pre-push]

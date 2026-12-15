@@ -1,0 +1,5 @@
+Test DB reset: alembic downgrade base -> upgrade head (5 migrations incl. e5c3f8a1d920), then:
+ruff check: All checks passed | ruff format --check: clean | mypy app: Success
+tests/unit/test_task_status_workflow.py ...................              [100%]
+
+============================= 315 passed in 45.62s =============================

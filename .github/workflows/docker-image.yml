@@ -1,0 +1,253 @@
+# Docker image (S6-02): build the API image, start it against real Postgres and
+# Redis, and fail unless /health/ready returns 200. Pull requests only build
+# and test. A merge to dev or main also pushes the image to GHCR for
+# linux/amd64 and linux/arm64, tagged with the commit SHA and the app version
+# from pyproject.toml. Then:
+#   dev   deploys that SHA to staging (S6-03)
+#   main  waits for approval in `iris-approval`, then asks Iris (production) to
+#         run that image digest (docs/release.md, "Production on Iris")
+name: Docker image
+
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer commit cancels an older run on the same branch, except on main: a
+# release waiting for approval there is never silently dropped.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  SESSION_DIR: session-06-websockets-cicd-observability
+  IMAGE_NAME: ghcr.io/iris-wamo/taskflow-api-group-a
+
+jobs:
+  image:
+    name: Build, smoke test & push image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      tag: ${{ steps.version.outputs.sha_tag }}
+      # repo@sha256:... of the pushed image: what Iris is asked to run
+      image: ${{ env.IMAGE_NAME }}@${{ steps.push.outputs.digest }}
+    permissions:
+      contents: read
+      packages: write # push to GHCR (only used on push to dev or main)
+
+    services:
+      postgres:
+        image: postgres:16.16-alpine3.25
+        env:
+          POSTGRES_USER: ci_user
+          POSTGRES_PASSWORD: ci_password
+          POSTGRES_DB: taskflow
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci_user -d taskflow"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7.4.12-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Read app version
+        id: version
+        working-directory: ${{ env.SESSION_DIR }}
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          echo "Building version $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sha_tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Tags: sha-<short commit> (immutable, what releases deploy) and the app
+      # version. Never `latest`.
+      - name: Image tags and labels
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE_NAME }}
+          flavor: latest=false
+          tags: |
+            type=sha,prefix=sha-
+            type=raw,value=${{ steps.version.outputs.version }}
+
+      # Build linux/amd64 into the local Docker engine (no push yet) and smoke
+      # test it. The multi-arch push below reuses these cached layers.
+      - name: Build image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ env.SESSION_DIR }}
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: GIT_SHA=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Start the image the way a release would: config only from env vars,
+      # migrations on startup. Fail if /health/ready is not 200 within 60s.
+      # CI-only throwaway credentials; nothing here is a real secret.
+      - name: Smoke test (container must become ready)
+        env:
+          IMAGE: ${{ env.IMAGE_NAME }}:${{ steps.version.outputs.version }}
+        run: |
+          docker run -d --name smoke --network host \
+            -e POSTGRES_USER=ci_user \
+            -e POSTGRES_PASSWORD=ci_password \
+            -e POSTGRES_HOST=localhost \
+            -e POSTGRES_PORT=5432 \
+            -e POSTGRES_DB=taskflow \
+            -e REDIS_URL=redis://localhost:6379/0 \
+            -e JWT_SECRET_KEY=ci-only-jwt-secret-key-not-for-production-0123456789 \
+            -e APP_ENV=development \
+            -e RUN_MIGRATIONS=true \
+            "$IMAGE"
+
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://localhost:8000/health/ready; then
+              echo
+              echo "Ready after ${attempt} attempt(s)"
+              curl -fsS http://localhost:8000/health/live
+              echo
+              exit 0
+            fi
+            if [ "$(docker inspect -f '{{.State.Running}}' smoke)" != "true" ]; then
+              echo "::error::Container exited before becoming ready"
+              break
+            fi
+            sleep 2
+          done
+
+          echo "::error::Container did not become ready within 60s"
+          docker logs smoke
+          exit 1
+
+      - name: Container logs
+        if: always()
+        run: docker logs smoke || true
+
+      - name: Log in to GHCR
+        if: github.event_name == 'push'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # arm64 (Apple Silicon, Graviton) is built under QEMU emulation, so only
+      # on pushes to dev or main, never on PRs. amd64 comes from the cache of the image
+      # that just passed the smoke test.
+      - name: Set up QEMU for arm64
+        if: github.event_name == 'push'
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
+      - name: Push multi-arch image (amd64 + arm64)
+        id: push
+        if: github.event_name == 'push'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ env.SESSION_DIR }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: GIT_SHA=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Summary
+        if: success()
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+          PUSHED: ${{ github.event_name == 'push' }}
+        run: |
+          {
+            echo "### Docker image"
+            echo
+            echo "Pushed to GHCR: \`${PUSHED}\`"
+            echo
+            echo '```'
+            echo "$TAGS"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Continuous delivery to staging: every image pushed from dev is released to
+  # the staging simulation with the same scripts/release.sh (readiness, smoke
+  # test, automatic rollback to the previous dev image). If the `staging`
+  # environment has a required reviewer, this waits for approval first.
+  deploy-staging:
+    name: Deploy to staging
+    needs: image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-staging.yml
+    # A called workflow gets no secrets unless the caller passes them, even
+    # the `staging` environment's own; without this the release falls back to
+    # throwaway values.
+    secrets: inherit
+    with:
+      tag: ${{ needs.image.outputs.tag }}
+
+  # Production: asks Iris (the self-hosted platform) to run the image just
+  # pushed from main. It holds no secrets and deploys nothing itself. After
+  # approval in `iris-approval` it records a GitHub Deployment (environment
+  # `iris`) with the image digest; the deploy agent on Iris picks it up within a
+  # minute, migrates, starts it, checks /version and an anonymous 401, and
+  # reports the result under Code -> Deployments -> iris. The agent accepts it
+  # only from an approved push run of this workflow on main, for the commit
+  # the image was built from (GIT_SHA).
+  request-iris-deploy:
+    name: Request the Iris deploy
+    needs: image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: iris-approval
+    permissions:
+      deployments: write
+    steps:
+      - name: Create the deploy request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ${{ needs.image.outputs.image }}
+        run: |
+          case "$IMAGE" in
+            *@sha256:*) ;;
+            *) echo "::error::No pushed image digest: $IMAGE"; exit 1 ;;
+          esac
+          jq -n --arg ref "$GITHUB_SHA" --arg image "$IMAGE" --argjson run "$GITHUB_RUN_ID" \
+            '{ref: $ref, environment: "iris", auto_merge: false, required_contexts: [],
+              description: "Iris deploy request",
+              payload: {image: $image, run_id: $run, rollback: false}}' \
+            | gh api "repos/$GITHUB_REPOSITORY/deployments" --input - \
+                --jq '"Deployment \(.id) for \(.sha)"'
+          {
+            echo "### Iris"
+            echo "Requested \`$IMAGE\`. The Iris deploy agent picks it up within a minute;"
+            echo "result: https://github.com/$GITHUB_REPOSITORY/deployments/iris"
+          } >> "$GITHUB_STEP_SUMMARY"

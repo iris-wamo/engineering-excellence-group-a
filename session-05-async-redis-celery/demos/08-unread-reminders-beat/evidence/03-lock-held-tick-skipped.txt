@@ -1,0 +1,8 @@
+[13:39:10] holding taskflow:lock:unread_reminders token=c8b11728… for 75s (simulating a long run; not released, expires by TTL)
+--- tick while lock is held ---
+[2026-12-01 13:40:04,667: INFO/MainProcess] Scheduler: Sending due task send-unread-reminders (taskflow.send_unread_remi
+unread_reminders run_id=7bc00f02 event=skipped reason=lock_held key=taskflow:lock:unread_reminders
+lock TTL remaining: 20
+--- next tick, after the held lock expired ---
+unread_reminders run_id=d4448e16 event=started key=taskflow:lock:unread_reminders ttl=90s
+unread_reminders run_id=d4448e16 event=completed candidates=42 sent=42 duplicates=0 failed=0 batches=1 window_start=2026-12-01T08:40:00 duration_ms=1181.8

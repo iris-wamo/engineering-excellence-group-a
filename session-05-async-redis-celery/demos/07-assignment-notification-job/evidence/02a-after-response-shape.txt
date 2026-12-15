@@ -1,0 +1,45 @@
+== AFTER: normal assign (notification queued, not in transaction) ==
+200
+{
+  "task": {
+    "created_at": "2026-11-30T16:09:15.901834",
+    "updated_at": "2026-11-30T16:09:15.967038",
+    "id": "c2cab067-0cb9-4522-9bd5-26dceabd12c5",
+    "title": "Bench Task 2933c14a",
+    "description": null,
+    "priority": "medium",
+    "status": "todo",
+    "project_id": "eafa24e2-2aa3-4a25-a92e-5230d1170df6",
+    "assignee_id": "bee09485-311a-40c1-89ea-92f0471d1ca6",
+    "estimated_time": null,
+    "deadline": null,
+    "due_date": null
+  },
+  "assignment_history": {
+    "id": "1b49cc32-f9f8-4e3d-bcc2-88703a07944b",
+    "task_id": "c2cab067-0cb9-4522-9bd5-26dceabd12c5",
+    "previous_assignee_id": null,
+    "new_assignee_id": "bee09485-311a-40c1-89ea-92f0471d1ca6",
+    "assigned_by_id": "fc7dd27e-ea37-4a63-9774-00132ce69f58",
+    "created_at": "2026-11-30T16:09:15.967038"
+  },
+  "status_history": null,
+  "activity_log": {
+    "id": "83c44b23-a750-4478-91cb-8fb6d0ef646f",
+    "task_id": "c2cab067-0cb9-4522-9bd5-26dceabd12c5",
+    "actor_id": "fc7dd27e-ea37-4a63-9774-00132ce69f58",
+    "action": "task.assigned",
+    "details": {
+      "new_assignee_id": "bee09485-311a-40c1-89ea-92f0471d1ca6",
+      "assigned_by_name": "Bench Admin 2933c14a",
+      "new_assignee_name": "Bench A 2933c14a",
+      "previous_assignee_id": null
+    },
+    "created_at": "2026-11-30T16:09:15.967038"
+  },
+  "notification_queued": true,
+  "message": "Task assigned successfully within atomic transaction boundary"
+}
+
+== AFTER: simulate_failure_step=5 no longer exists (notification left the transaction) ==
+422 Input should be less than or equal to 4

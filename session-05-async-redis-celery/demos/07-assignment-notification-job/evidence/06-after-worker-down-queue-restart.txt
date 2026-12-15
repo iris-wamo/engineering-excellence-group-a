@@ -1,0 +1,24 @@
+[21:04:37] worker stopped; running workers: 0
+[21:04:40] queue depth before: 0
+[21:04:40] POST /tasks/13a3c45f…/assign -> 200 in   35.6 ms  notification_queued=True  'notification' in body=False  history=62592c3b…
+[21:04:40] POST /tasks/c86bc640…/assign -> 200 in   14.3 ms  notification_queued=True  'notification' in body=False  history=b24cf2f1…
+[21:04:40] POST /tasks/c427ef73…/assign -> 200 in   12.5 ms  notification_queued=True  'notification' in body=False  history=5ccae3ee…
+[21:04:40] POST /tasks/cc10b01b…/assign -> 200 in   12.9 ms  notification_queued=True  'notification' in body=False  history=b12f1bf3…
+[21:04:40] POST /tasks/c809c001…/assign -> 200 in   14.8 ms  notification_queued=True  'notification' in body=False  history=ae2757c2…
+[21:04:40] deleted task c809c001… (its job must fail permanently)
+[21:04:40] queue depth after: 5
+[21:04:43] 3s later, still no worker -> queue depth (LLEN celery): 5
+[21:04:44] restarting worker (normal, flag=0)
+[21:04:46] +  0.6s notification for history 62592c3b…: "You have been assigned to task 'Demo task 1 (a7e937)' by Demo Lead a7e937."
+[21:04:46] +  0.6s notification for history b24cf2f1…: "You have been assigned to task 'Demo task 2 (a7e937)' by Demo Lead a7e937."
+[21:04:47] +  1.2s notification for history 5ccae3ee…: "You have been assigned to task 'Demo task 3 (a7e937)' by Demo Lead a7e937."
+[21:04:47] +  1.2s notification for history b12f1bf3…: "You have been assigned to task 'Demo task 4 (a7e937)' by Demo Lead a7e937."
+[21:04:47] 4/4 notifications written; queue depth 0
+[21:04:47] notifications for deleted tasks: 0 (expected 0)
+--- worker log after restart ---
+[2026-11-30 21:04:46,831: INFO/MainProcess] demo4@developers-MacBook-Pro.local ready.
+[2026-11-30 21:04:46,924: INFO/SpawnPoolWorker-2] assignment notification 62592c3b-a165-46af-b619-bdc4abb42502: created (notification_id=b430e394-6ac8-4065-a28c-926951d78223, attempt 1)
+[2026-11-30 21:04:46,927: INFO/SpawnPoolWorker-1] assignment notification b24cf2f1-ec7f-46bd-9555-2d5f8b7fbea9: created (notification_id=a5796c0a-a87c-4672-9f54-a0b96d9f71d3, attempt 1)
+[2026-11-30 21:04:47,006: INFO/SpawnPoolWorker-2] assignment notification 5ccae3ee-6b0a-475e-bd13-700ae4919767: created (notification_id=eb328818-9ed4-46b7-ba7a-d57fdf68549d, attempt 1)
+[2026-11-30 21:04:47,006: INFO/SpawnPoolWorker-1] assignment notification b12f1bf3-4335-4f4b-aee3-1d01a6b89adb: created (notification_id=736a5f92-0849-4fbf-ab76-7bd9019f9060, attempt 1)
+[2026-11-30 21:04:47,035: ERROR/SpawnPoolWorker-2] assignment notification ae2757c2-bd87-4517-8b6c-79dd402e7d81: permanent failure, not retrying: assignment history ae2757c2-bd87-4517-8b6c-79dd402e7d81 not found (task or

@@ -1,0 +1,112 @@
+# Tests: full pytest suite against real PostgreSQL, MongoDB and Redis service
+# containers (same pinned images as compose.yaml).
+name: Tests
+
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SESSION_DIR: session-06-websockets-cicd-observability
+  # Pinned tool versions: bump deliberately in a PR, never float.
+  UV_VERSION: "0.13.13"
+
+jobs:
+  pytest:
+    name: Pytest
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16.16-alpine3.25
+        env:
+          POSTGRES_USER: ci_user
+          POSTGRES_PASSWORD: ci_password
+          POSTGRES_DB: taskflow_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci_user -d taskflow_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      mongodb:
+        image: mongo:7.0.48
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 })'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7.4.12-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    # CI-only throwaway credentials; nothing here is a real secret.
+    # POSTGRES_DB points at the test database so `alembic upgrade head`
+    # migrates the same database the test suite connects to.
+    env:
+      POSTGRES_USER: ci_user
+      POSTGRES_PASSWORD: ci_password
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: taskflow_test
+      TEST_DATABASE_URL: postgresql+asyncpg://ci_user:ci_password@localhost:5432/taskflow_test
+      MONGO_URI: mongodb://localhost:27017
+      MONGO_DB_NAME: taskflow_imports_test
+      REDIS_URL: redis://localhost:6379/0
+      JWT_SECRET_KEY: ci-only-jwt-secret-key-not-for-production-0123456789
+      APP_ENV: development
+      # A test that skips because Redis/Postgres is unreachable fails in CI.
+      TESTS_REQUIRE_SERVICES: "1"
+
+    defaults:
+      run:
+        working-directory: ${{ env.SESSION_DIR }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          working-directory: ${{ env.SESSION_DIR }}
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: ${{ env.SESSION_DIR }}/uv.lock
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Run migrations
+        run: uv run alembic upgrade head
+
+      # Fails when a model was changed without a migration (or a migration
+      # without the model): compares the migrated schema with app/models.
+      - name: Check models match migrations
+        run: uv run alembic check
+
+      # Two steps so the PR checks page shows which layer broke. Both run in
+      # the one "Pytest" job, which is the required status check on dev.
+      - name: Unit tests
+        run: uv run pytest tests/unit
+
+      - name: Integration and API tests
+        run: uv run pytest --ignore=tests/unit

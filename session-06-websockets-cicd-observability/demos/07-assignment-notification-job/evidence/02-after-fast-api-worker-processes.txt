@@ -1,0 +1,12 @@
+[21:02:42] queue depth before: 0
+[21:02:42] POST /tasks/1c680b12…/assign -> 200 in   45.2 ms  notification_queued=True  'notification' in body=False  history=682d45bf…
+[21:02:42] POST /tasks/23d32ba0…/assign -> 200 in   16.2 ms  notification_queued=True  'notification' in body=False  history=7a408231…
+[21:02:42] POST /tasks/3b3cc605…/assign -> 200 in   15.1 ms  notification_queued=True  'notification' in body=False  history=cd20027c…
+[21:02:42] queue depth after: 1
+[21:02:43] +  0.6s notification for history 682d45bf…: "You have been assigned to task 'Demo task 1 (f7ad4c)' by Demo Lead f7ad4c."
+[21:02:43] +  0.6s notification for history 7a408231…: "You have been assigned to task 'Demo task 2 (f7ad4c)' by Demo Lead f7ad4c."
+[21:02:43] +  0.6s notification for history cd20027c…: "You have been assigned to task 'Demo task 3 (f7ad4c)' by Demo Lead f7ad4c."
+[21:02:43] 3/3 notifications written; queue depth 0
+[2026-11-30 21:02:42,712: INFO/SpawnPoolWorker-2] taskflow.send_assignment_notification[b5c41a8a-1173-467c-aaab-9be4bb5d14b4]: assignment notification 682d45bf-8aea-4ccd-96b5-5edb4f8722d8: attempt 1/6
+[2026-11-30 21:02:42,783: INFO/SpawnPoolWorker-2] taskflow.send_assignment_notification[b5c41a8a-1173-467c-aaab-9be4bb5d14b4]: assignment notification 682d45bf-8aea-4ccd-96b5-5edb4f8722d8: created (notification_id=5e6f3475-fcbb-4c65-8630-5e892c768bcd, attempt 1)
+[2026-11-30 21:02:42,785: INFO/SpawnPoolWorker-2] Task taskflow.send_assignment_notification[b5c41a8a-1173-467c-aaab-9be4bb5d14b4] succeeded in 0.0731822500238195s: {'status': 'created', 'assignment_history_id': '682d45bf-8aea-4ccd-96b5-5edb4f8722d8', 'attempts': 1, 'notification_id': '5e6f3475-fcbb-4c65-8630-5e892c768bcd'}

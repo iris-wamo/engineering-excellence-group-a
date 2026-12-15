@@ -1,0 +1,18 @@
+[21:03:24] queue depth before: 0
+[21:03:24] POST /tasks/2693fe3a…/assign -> 200 in   13.3 ms  notification_queued=True  'notification' in body=False  history=bebb5afe…
+[21:03:24] queue depth after: 0
+[21:04:25] timed out: 0/1 notifications
+[21:04:25] 0/1 notifications written; queue depth 0
+--- worker log ---
+[2026-11-30 21:03:24,815: INFO/SpawnPoolWorker-2] : assignment notification bebb5afe-0da9-493a-9b52-5d49836cf682: attempt 1/6
+[2026-11-30 21:03:24,861: INFO/SpawnPoolWorker-2] Task  retry: Retry in 1s: TransientNotificationError('simulated transient failure on attempt 1')
+[2026-11-30 21:03:25,841: INFO/SpawnPoolWorker-2] : assignment notification bebb5afe-0da9-493a-9b52-5d49836cf682: attempt 2/6
+[2026-11-30 21:03:25,852: INFO/SpawnPoolWorker-1] : assignment notification bebb5afe-0da9-493a-9b52-5d49836cf682: attempt 3/6
+[2026-11-30 21:03:25,854: INFO/SpawnPoolWorker-2] Task  retry: Retry in 0s: TransientNotificationError('simulated transient failure on attempt 2')
+[2026-11-30 21:03:25,917: INFO/SpawnPoolWorker-1] Task  retry: Retry in 4s: TransientNotificationError('simulated transient failure on attempt 3')
+[2026-11-30 21:03:29,895: INFO/SpawnPoolWorker-2] : assignment notification bebb5afe-0da9-493a-9b52-5d49836cf682: attempt 4/6
+[2026-11-30 21:03:29,908: INFO/SpawnPoolWorker-2] Task  retry: Retry in 2s: TransientNotificationError('simulated transient failure on attempt 4')
+[2026-11-30 21:03:31,899: INFO/SpawnPoolWorker-2] : assignment notification bebb5afe-0da9-493a-9b52-5d49836cf682: attempt 5/6
+[2026-11-30 21:03:31,910: INFO/SpawnPoolWorker-2] Task  retry: Retry in 16s: TransientNotificationError('simulated transient failure on attempt 5')
+[2026-11-30 21:03:47,903: INFO/SpawnPoolWorker-2] : assignment notification bebb5afe-0da9-493a-9b52-5d49836cf682: attempt 6/6
+[2026-11-30 21:03:47,921: ERROR/SpawnPoolWorker-2] Task  raised unexpected: TransientNotificationError('simulated transient failure on attempt 6')

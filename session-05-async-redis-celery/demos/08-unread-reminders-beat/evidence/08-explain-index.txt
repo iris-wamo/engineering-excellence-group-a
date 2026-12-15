@@ -1,0 +1,57 @@
+[default settings: threshold 24h -> nothing old enough in the 30-day range]
+[13:45:23] inserted 50000 notifications (90% read) and ANALYZEd
+[13:45:24] notification rows: 54469
+  Limit (actual time=0.195..0.196 rows=0 loops=1)
+    Buffers: shared hit=77
+    ->  GroupAggregate (actual time=0.194..0.195 rows=0 loops=1)
+          Group Key: n.recipient_id
+          Buffers: shared hit=77
+          ->  Nested Loop Anti Join (actual time=0.194..0.194 rows=0 loops=1)
+                Buffers: shared hit=77
+                ->  Index Scan using ix_notification_unread_recipient_created on notification n (actual time=0.194..0.194 rows=0 loops=1)
+                      Index Cond: ((created_at < '2026-11-30 08:45:24.144961'::timestamp without time zone) AND (created_at >= '2026-11-01 08:45:24.144961'::timestamp without time zone))
+                      Filter: ((type)::text <> 'unread_reminder'::text)
+                      Buffers: shared hit=77
+                ->  Index Only Scan using uq_notification_reminder_user_window on notification_reminder r (never executed)
+                      Index Cond: ((user_id = n.recipient_id) AND (window_start = '2026-12-01 00:00:00'::timestamp without time zone))
+                      Heap Fetches: 0
+  Planning:
+    Buffers: shared hit=140
+  Planning Time: 0.573 ms
+  Execution Time: 0.233 ms
+
+[demo settings: threshold 120s, window 300s]
+[13:45:30] notification rows: 54469
+  Limit (actual time=2.837..2.838 rows=0 loops=1)
+    Buffers: shared hit=765
+    ->  Sort (actual time=2.836..2.837 rows=0 loops=1)
+          Sort Key: n.recipient_id
+          Sort Method: quicksort  Memory: 25kB
+          Buffers: shared hit=765
+          ->  HashAggregate (actual time=2.818..2.819 rows=0 loops=1)
+                Group Key: n.recipient_id
+                Batches: 1  Memory Usage: 24kB
+                Buffers: shared hit=762
+                ->  Hash Anti Join (actual time=2.817..2.818 rows=0 loops=1)
+                      Hash Cond: (n.recipient_id = r.user_id)
+                      Buffers: shared hit=762
+                      ->  Bitmap Heap Scan on notification n (actual time=0.496..2.150 rows=8534 loops=1)
+                            Recheck Cond: ((created_at < '2026-12-01 08:43:30.135526'::timestamp without time zone) AND (created_at >= '2026-11-01 08:45:30.135526'::timestamp without time zone) AND (NOT is_read))
+                            Filter: ((type)::text <> 'unread_reminder'::text)
+                            Rows Removed by Filter: 881
+                            Heap Blocks: exact=672
+                            Buffers: shared hit=749
+                            ->  Bitmap Index Scan on ix_notification_unread_recipient_created (actual time=0.443..0.443 rows=9415 loops=1)
+                                  Index Cond: ((created_at < '2026-12-01 08:43:30.135526'::timestamp without time zone) AND (created_at >= '2026-11-01 08:45:30.135526'::timestamp without time zone))
+                                  Buffers: shared hit=77
+                      ->  Hash (actual time=0.062..0.062 rows=42 loops=1)
+                            Buckets: 1024  Batches: 1  Memory Usage: 10kB
+                            Buffers: shared hit=13
+                            ->  Seq Scan on notification_reminder r (actual time=0.048..0.052 rows=42 loops=1)
+                                  Filter: (window_start = '2026-12-01 08:45:00'::timestamp without time zone)
+                                  Rows Removed by Filter: 881
+                                  Buffers: shared hit=13
+  Planning:
+    Buffers: shared hit=135
+  Planning Time: 0.516 ms
+  Execution Time: 2.910 ms

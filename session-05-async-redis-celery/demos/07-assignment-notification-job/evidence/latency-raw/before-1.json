@@ -1,0 +1,12 @@
+{
+  "label": "before",
+  "task_id": "649d6aaa-7b5b-4d27-8e4e-3761b86a5fe4",
+  "requests": 200,
+  "warmup": 20,
+  "mean_ms": 12.11,
+  "p50_ms": 11.24,
+  "p95_ms": 15.1,
+  "p99_ms": 26.71,
+  "min_ms": 8.55,
+  "max_ms": 65.59
+}

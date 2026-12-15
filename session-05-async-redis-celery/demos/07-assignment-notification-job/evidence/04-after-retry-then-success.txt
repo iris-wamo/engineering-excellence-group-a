@@ -1,0 +1,18 @@
+[21:03:06] queue depth before: 0
+[21:03:06] POST /tasks/c526f449…/assign -> 200 in   21.5 ms  notification_queued=True  'notification' in body=False  history=1a0474e0…
+[21:03:06] queue depth after: 0
+[21:03:07] +  1.1s notification for history 1a0474e0…: "You have been assigned to task 'Demo task 1 (65075a)' by Demo Lead 65075a."
+[21:03:07] 1/1 notifications written; queue depth 0
+--- worker log ---
+[2026-11-30 21:03:06,357: INFO/MainProcess] Task taskflow.send_assignment_notification[f86056aa-348b-47ef-8aac-1b688182592b] received
+[2026-11-30 21:03:06,358: INFO/SpawnPoolWorker-2] assignment notification 1a0474e0-7ef0-4561-9695-8ff02476b476: attempt 1/6
+[2026-11-30 21:03:06,358: WARNING/SpawnPoolWorker-2] assignment notification 1a0474e0-7ef0-4561-9695-8ff02476b476: simulated transient failure (NOTIFICATION_FAIL_FIRST_N=2, attempt 1) -> will retry
+[2026-11-30 21:03:06,399: INFO/MainProcess] Task taskflow.send_assignment_notification[f86056aa-348b-47ef-8aac-1b688182592b] received
+[2026-11-30 21:03:06,404: INFO/SpawnPoolWorker-2] Task taskflow.send_assignment_notification[f86056aa-348b-47ef-8aac-1b688182592b] retry: Retry in 1s: TransientNotificationError('simulated transient failure on attempt 1')
+[2026-11-30 21:03:07,388: INFO/SpawnPoolWorker-2] assignment notification 1a0474e0-7ef0-4561-9695-8ff02476b476: attempt 2/6
+[2026-11-30 21:03:07,388: WARNING/SpawnPoolWorker-2] assignment notification 1a0474e0-7ef0-4561-9695-8ff02476b476: simulated transient failure (NOTIFICATION_FAIL_FIRST_N=2, attempt 2) -> will retry
+[2026-11-30 21:03:07,397: INFO/MainProcess] Task taskflow.send_assignment_notification[f86056aa-348b-47ef-8aac-1b688182592b] received
+[2026-11-30 21:03:07,398: INFO/SpawnPoolWorker-1] assignment notification 1a0474e0-7ef0-4561-9695-8ff02476b476: attempt 3/6
+[2026-11-30 21:03:07,400: INFO/SpawnPoolWorker-2] Task taskflow.send_assignment_notification[f86056aa-348b-47ef-8aac-1b688182592b] retry: Retry in 0s: TransientNotificationError('simulated transient failure on attempt 2')
+[2026-11-30 21:03:07,478: INFO/SpawnPoolWorker-1] assignment notification 1a0474e0-7ef0-4561-9695-8ff02476b476: created (notification_id=d96c0680-e5d0-4035-a2c9-16510560bbee, attempt 3)
+[2026-11-30 21:03:07,512: INFO/SpawnPoolWorker-1] Task taskflow.send_assignment_notification[f86056aa-348b-47ef-8aac-1b688182592b] succeeded in 0.11398441705387086s: {'status': 'created', 'assignment_history_id': '1a0474e0-7ef0-4561-9695-8ff02476b476', 'attempts': 3, 'notification_id': 'd96c0680-e5d0-4035-a2c9-16510560bbee'}

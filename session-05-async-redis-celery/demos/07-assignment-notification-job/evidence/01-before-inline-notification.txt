@@ -1,0 +1,55 @@
+== BEFORE: normal assign (notification written inline) ==
+200
+{
+  "task": {
+    "created_at": "2026-11-30T15:52:56.501418",
+    "updated_at": "2026-11-30T15:52:56.631816",
+    "id": "a4c40ed2-65ff-445d-8b81-5650580f4e72",
+    "title": "Bench Task e110c898",
+    "description": null,
+    "priority": "medium",
+    "status": "todo",
+    "project_id": "fcd084e4-e7a2-4bc3-9c69-4244e1bb7bec",
+    "assignee_id": "05dc2d3c-8fe1-4a0e-85f6-7dd645fbcd1a",
+    "estimated_time": null,
+    "deadline": null,
+    "due_date": null
+  },
+  "assignment_history": {
+    "id": "84ffef29-6b64-41b9-a0a8-ec55bc5edcbd",
+    "task_id": "a4c40ed2-65ff-445d-8b81-5650580f4e72",
+    "previous_assignee_id": null,
+    "new_assignee_id": "05dc2d3c-8fe1-4a0e-85f6-7dd645fbcd1a",
+    "assigned_by_id": "6757d25c-1dd3-4b33-b5c0-23d0d419aab8",
+    "created_at": "2026-11-30T15:52:56.631816"
+  },
+  "status_history": null,
+  "activity_log": {
+    "id": "7bcef3fe-1873-41af-8a35-e1559fbfd9d7",
+    "task_id": "a4c40ed2-65ff-445d-8b81-5650580f4e72",
+    "actor_id": "6757d25c-1dd3-4b33-b5c0-23d0d419aab8",
+    "action": "task.assigned",
+    "details": {
+      "new_assignee_id": "05dc2d3c-8fe1-4a0e-85f6-7dd645fbcd1a",
+      "assigned_by_name": "Bench Admin e110c898",
+      "new_assignee_name": "Bench A e110c898",
+      "previous_assignee_id": null
+    },
+    "created_at": "2026-11-30T15:52:56.631816"
+  },
+  "notification": {
+    "id": "6236ab94-53c4-4a9f-baff-5f640f658483",
+    "recipient_id": "05dc2d3c-8fe1-4a0e-85f6-7dd645fbcd1a",
+    "task_id": "a4c40ed2-65ff-445d-8b81-5650580f4e72",
+    "type": "task_assignment",
+    "message": "You have been assigned to task 'Bench Task e110c898' by Bench Admin e110c898.",
+    "is_read": false,
+    "created_at": "2026-11-30T15:52:56.631816"
+  },
+  "message": "Task assigned successfully within atomic transaction boundary"
+}
+
+== BEFORE: notification step fails (simulate_failure_step=5) ==
+500 {'detail': {'error': {'code': 'SIMULATED_TRANSACTION_FAILURE', 'message': 'Simulated failure at Step 5 (Notification Dispatch)'}}}
+task assignee after failed request: 05dc2d3c-8fe1-4a0e-85f6-7dd645fbcd1a (B was 35181e10-d73d-41a7-9557-9be4b0bf396f)
+assignment rows: 1 -> assignment to B was LOST because the notification failed
