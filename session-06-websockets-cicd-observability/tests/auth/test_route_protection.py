@@ -21,6 +21,7 @@ PUBLIC_ROUTES = {
     ("GET", "/health"),
     ("GET", "/health/live"),
     ("GET", "/health/ready"),
+    ("GET", "/version"),
 }
 
 

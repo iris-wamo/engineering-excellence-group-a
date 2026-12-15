@@ -8,6 +8,7 @@ from app.api.v1.routes.metrics import router as metrics_router
 from app.api.v1.routes.projects import router as projects_router
 from app.api.v1.routes.tasks import router as tasks_router
 from app.api.v1.routes.users import router as users_router
+from app.api.v1.routes.version import router as version_router
 from app.api.v1.routes.websockets import router as websockets_router
 from app.core.config import settings
 from app.core.logging_config import (
@@ -31,10 +32,12 @@ app = FastAPI(
     lifespan=redis_lifespan,
 )
 
-# Public: /auth/signup, /auth/login, /health, /health/live, /health/ready.
+# Public: /auth/signup, /auth/login, /health, /health/live, /health/ready,
+# /version.
 # Every other router attaches get_current_user at router level
 # (enforced by tests/auth/test_route_protection.py).
 app.include_router(health_router)
+app.include_router(version_router)
 app.include_router(auth_router)
 app.include_router(users_router)
 app.include_router(tasks_router)

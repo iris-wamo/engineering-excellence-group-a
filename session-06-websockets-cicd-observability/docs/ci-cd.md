@@ -149,6 +149,14 @@ connection strings or error messages.
 | `GET /health/live` | Nothing: the process answered | `200 {"status":"ok","version":"0.6.0","commit":"<git sha>"}` | No response |
 | `GET /health/ready` | `SELECT 1` on Postgres, `PING` on Redis, each with a 2 s deadline | `200 {"status":"ready","checks":{"postgres":"ok","redis":"ok"},"failing":[]}` | `503 {"status":"not_ready","checks":{...,"redis":"unavailable"},"failing":["redis"]}` |
 
+`GET /version` is public too and answers a different question: which release is
+running, not whether it is healthy. It returns
+`200 {"version":"0.6.0","git_sha":"<git sha>","environment":"production"}`
+(`git_sha` is `"unknown"` when running from source; `environment` comes from
+`APP_ENV`). A deploy agent compares `git_sha` with the commit it deployed, so a
+deploy only counts once the new release is the one answering. `/health` alone
+would still say "ok" if the old container were serving.
+
 Why two endpoints:
 
 - **Liveness** means "restart me if I stop answering". It must not depend on
