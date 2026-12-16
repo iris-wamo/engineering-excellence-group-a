@@ -1,9 +1,11 @@
 """S5-10: unread-notification reminders against the real test DB and Redis.
 
-Clock: every test runs at its own random, far-past "now" (years 1200-1900).
-Only rows the test creates fall in that test's [now - max_age, now - threshold)
-range, so rows left by other tests or earlier runs (real timestamps) are never
-candidates, and assertions can be exact.
+Clock: every test runs at its own random, far-past "now" (years 1200-1900),
+so rows other test modules leave behind (real timestamps) are never candidates.
+Two tests can still land within ``max_age`` of each other, so ``worker_db``
+deletes this module's far-past notifications before each test and the users a
+test seeded after it (everything else cascades from the user). With that,
+assertions can be exact.
 
 The Celery tests use eager mode and are synchronous: the task drives async
 code with ``asyncio.run``, which can't run inside pytest-asyncio's loop.
@@ -16,7 +18,7 @@ import random
 import threading
 import uuid
 from collections.abc import Iterator
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
 import pytest
@@ -66,12 +68,39 @@ CONFIG = ReminderConfig(
 # --------------------------------------------------------------------------
 
 
+# Notifications before this instant can only come from this module's clock.
+FAR_PAST_END = datetime(1901, 1, 1, tzinfo=UTC)
+
+# Users seeded by the running test; ``worker_db`` deletes them afterwards.
+_seeded_user_ids: list[uuid.UUID] = []
+
+
+async def _delete_far_past_notifications(factory: SessionFactory) -> None:
+    async with factory() as db:
+        await db.execute(
+            delete(Notification).where(Notification.created_at < FAR_PAST_END)
+        )
+        await db.commit()
+
+
+async def _delete_users(factory: SessionFactory, user_ids: list[uuid.UUID]) -> None:
+    async with factory() as db:
+        await db.execute(delete(User).where(User.id.in_(user_ids)))
+        await db.commit()
+
+
 @pytest.fixture
 def worker_db(monkeypatch: pytest.MonkeyPatch) -> Iterator[SessionFactory]:
     engine = create_async_engine(settings.test_database_url, poolclass=NullPool)
     factory = async_sessionmaker(bind=engine, expire_on_commit=False)
     monkeypatch.setattr(worker_tasks, "WorkerSessionLocal", factory)
+    # Leftovers from an interrupted run would otherwise count as candidates.
+    run_async(_delete_far_past_notifications(factory))
+    _seeded_user_ids.clear()
     yield factory
+    if _seeded_user_ids:
+        run_async(_delete_users(factory, _seeded_user_ids))
+        _seeded_user_ids.clear()
     run_async(engine.dispose())
 
 
@@ -161,10 +190,12 @@ def _seed(
     async def _go() -> dict[str, uuid.UUID]:
         async with factory() as db:
             owner = await _make_user(db, "Owner")
+            _seeded_user_ids.append(owner.id)
             task = await _make_task(db, owner)
             ids: dict[str, uuid.UUID] = {}
             for label, notes in specs.items():
                 user = await _make_user(db, label)
+                _seeded_user_ids.append(user.id)
                 ids[label] = user.id
                 for n in notes:
                     db.add(
@@ -463,15 +494,25 @@ def test_user_deleted_after_scan_is_skipped_not_fatal(
 
 def test_window_start_is_epoch_aligned() -> None:
     day = timedelta(days=1)
-    assert window_start_for(datetime(2026, 11, 30, 15, 42), day) == datetime(
-        2026, 11, 30
-    )
-    assert window_start_for(datetime(2026, 11, 30), day) == datetime(2026, 11, 30)
+
+    def utc(
+        year: int, month: int, day_: int, hour: int = 0, minute: int = 0, sec: int = 0
+    ) -> datetime:
+        return datetime(year, month, day_, hour, minute, sec, tzinfo=UTC)
+
+    # Naive input is taken to be UTC; the result is always aware UTC.
+    assert window_start_for(datetime(2026, 11, 30, 15, 42), day) == utc(2026, 11, 30)
+    assert window_start_for(utc(2026, 11, 30), day) == utc(2026, 11, 30)
     ten = timedelta(minutes=10)
-    assert window_start_for(datetime(2026, 11, 30, 15, 49, 59), ten) == datetime(
+    assert window_start_for(utc(2026, 11, 30, 15, 49, 59), ten) == utc(
         2026, 11, 30, 15, 40
     )
-    assert window_start_for(datetime(1500, 6, 1, 3), day) == datetime(1500, 6, 1)
+    assert window_start_for(utc(1500, 6, 1, 3), day) == utc(1500, 6, 1)
+    # 02:00 at UTC+5 is 21:00 UTC the previous day: the UTC window is used.
+    karachi = timezone(timedelta(hours=5))
+    assert window_start_for(datetime(2026, 12, 1, 2, tzinfo=karachi), day) == utc(
+        2026, 11, 30
+    )
 
 
 # --------------------------------------------------------------------------

@@ -9,6 +9,7 @@ import statistics
 import subprocess
 import time
 import uuid
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,8 +17,12 @@ from typing import Any
 
 import httpx
 import websockets
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 
 from app.auth.passwords import hash_password
 from app.auth.roles import UserRole
@@ -39,12 +44,44 @@ WATCHED_WORKER_METRICS = (
 )
 
 
+# Each tick needs a fresh TODO task. They are created this many at a time as the run uses
+# them, so a long or open-ended run (make incident-drive) never inserts more than it needs.
+TASK_BATCH = 50
+
+
 @dataclass
 class Seed:
     project_id: uuid.UUID
+    owner_id: uuid.UUID
     owner_token: str
     member_id: uuid.UUID
-    task_ids: list[uuid.UUID]
+    engine: AsyncEngine
+    factory: async_sessionmaker[AsyncSession]
+    label: str
+    task_ids: deque[uuid.UUID] = field(default_factory=deque)
+    created: int = 0
+
+    async def next_task(self) -> uuid.UUID:
+        if not self.task_ids:
+            await self._add_tasks(TASK_BATCH)
+        return self.task_ids.popleft()
+
+    async def _add_tasks(self, count: int) -> None:
+        async with self.factory() as db:
+            rows = [
+                Task(
+                    title=f"Incident Task {self.label} {self.created + n}",
+                    project_id=self.project_id,
+                    priority=TaskPriority.MEDIUM,
+                    status=TaskStatus.TODO,
+                    assigned_to=self.owner_id,
+                )
+                for n in range(count)
+            ]
+            db.add_all(rows)
+            await db.commit()
+        self.created += count
+        self.task_ids.extend(row.id for row in rows)
 
 
 @dataclass
@@ -59,9 +96,12 @@ class Run:
         return round(time.monotonic() - self.started, 2)
 
 
-async def seed(tasks: int) -> Seed:
+async def seed() -> Seed:
+    """The owner, the assignee and their project; tasks come from Seed.next_task()."""
+    if not settings.DATABASE_URL:
+        raise SystemExit("DATABASE_URL is not configured")
     engine = create_async_engine(settings.DATABASE_URL, echo=False)
-    factory = sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
+    factory = async_sessionmaker(bind=engine, expire_on_commit=False)
     suffix = uuid.uuid4().hex[:8]
     password = hash_password("IncidentPassword123!")
     async with factory() as db:
@@ -100,25 +140,18 @@ async def seed(tasks: int) -> Seed:
                 ),
             ]
         )
-        rows = [
-            Task(
-                title=f"Incident Task {suffix} {n}",
-                project_id=project.id,
-                priority=TaskPriority.MEDIUM,
-                status=TaskStatus.TODO,
-                assigned_to=owner.id,
-            )
-            for n in range(tasks)
-        ]
-        db.add_all(rows)
         await db.commit()
         result = Seed(
             project_id=project.id,
+            owner_id=owner.id,
             owner_token=create_access_token(owner.id, UserRole.MEMBER).token,
             member_id=member.id,
-            task_ids=[row.id for row in rows],
+            engine=engine,
+            factory=factory,
+            label=suffix,
         )
-    await engine.dispose()
+    # The first batch now, so the baseline doesn't start with a pause for inserts
+    await result._add_tasks(TASK_BATCH)
     return result
 
 
@@ -377,10 +410,7 @@ def _run_command(command: str | None) -> None:
 
 
 async def main(args: argparse.Namespace) -> None:
-    total_ticks = (
-        int((args.baseline + args.outage + args.recovery) / args.interval) + 20
-    )
-    seed_data = await seed(total_ticks)
+    seed_data = await seed()
     ws_base = args.base_url.replace("http://", "ws://").replace("https://", "wss://")
     listener = EventListener(
         f"{ws_base}/ws/projects/{seed_data.project_id}?token={seed_data.owner_token}",
@@ -406,7 +436,6 @@ async def main(args: argparse.Namespace) -> None:
             ("outage", args.outage, args.down_cmd),
             ("recovery", args.recovery, args.up_cmd),
         ]
-        tasks = iter(seed_data.task_ids)
         for phase, duration, command in schedule:
             if phase == "outage":
                 run.metrics["fault_injected"] = await scrape(
@@ -426,8 +455,9 @@ async def main(args: argparse.Namespace) -> None:
             phase_end = time.monotonic() + duration
             while time.monotonic() < phase_end:
                 tick_start = time.monotonic()
+                task_id = await seed_data.next_task()
                 row = await tick(
-                    client, listener, seed_data, next(tasks), run, args.event_timeout
+                    client, listener, seed_data, task_id, run, args.event_timeout
                 )
                 run.ticks.append(row)
                 line = json.dumps(row)
@@ -440,6 +470,7 @@ async def main(args: argparse.Namespace) -> None:
         await asyncio.sleep(3)
         run.metrics["end"] = await scrape(client, args.base_url, args.worker_metrics)
 
+    await seed_data.engine.dispose()
     listen_task.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await listen_task
