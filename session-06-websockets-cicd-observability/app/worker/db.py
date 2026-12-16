@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async
 from sqlalchemy.pool import NullPool
 
 from app.core.config import settings
+from app.db.connect_args import connect_args
 
 if settings.DATABASE_URL is None:
     raise ValueError("DATABASE_URL is not configured")
@@ -24,6 +25,7 @@ if settings.DATABASE_URL is None:
 worker_engine: AsyncEngine = create_async_engine(
     settings.DATABASE_URL,
     poolclass=NullPool,
+    connect_args=connect_args("taskflow-worker"),
 )
 
 WorkerSessionLocal = async_sessionmaker(

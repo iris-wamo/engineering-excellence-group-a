@@ -40,7 +40,7 @@ class NotificationRepository:
                 type=type,
                 message=message,
                 is_read=False,
-                created_at=datetime.now(UTC).replace(tzinfo=None),
+                created_at=datetime.now(UTC),
             )
             .on_conflict_do_nothing(constraint="uq_notification_assignment_history_id")
             .returning(Notification.id)

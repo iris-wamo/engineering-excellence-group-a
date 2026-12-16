@@ -168,6 +168,24 @@ Why two endpoints:
 
 The old `GET /health` is unchanged for existing callers.
 
+### What is in the image
+
+The `Dockerfile` is a multi-stage build. The release image (`runtime`, the
+default target) contains only what the app needs to run:
+
+| Choice | Why |
+| --- | --- |
+| Dependencies installed in a `builder` stage with `uv sync --locked --no-dev` | No pytest, ruff or mypy in production, and a smaller image (about 410 MB, was 500 MB) |
+| No `tests/` in the release image | Tests run in CI, not in production |
+| Runs as user `app` (uid 10001), code owned by root | A compromised process cannot modify the application or install anything |
+| `UV_NO_SYNC=1` | `uv run …` commands (compose, staging migrations) use the prebuilt `.venv` and never try to install packages at start-up |
+| `HEALTHCHECK` on `/health/live` | Docker restarts a hung process, but a Postgres or Redis outage does not |
+| uv build cache (`--mount=type=cache`) | Faster rebuilds when only the lock file changes |
+
+A second target, `dev`, adds the dev dependency group and `tests/`. Only the
+`test` service in `compose.yaml` uses it (`docker compose --profile test run
+--rm test`).
+
 ### Health checks for the worker, beat and Flower
 
 All services are built from the same image, so without their own check the

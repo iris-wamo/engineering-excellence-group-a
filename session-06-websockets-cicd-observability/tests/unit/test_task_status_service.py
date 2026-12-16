@@ -49,6 +49,8 @@ def _fake_task(status: TaskStatus = TaskStatus.TODO) -> SimpleNamespace:
 
 def _fake_db() -> SimpleNamespace:
     return SimpleNamespace(
+        add=lambda _row: None,
+        execute=AsyncMock(),
         flush=AsyncMock(),
         commit=AsyncMock(),
         rollback=AsyncMock(),
@@ -232,9 +234,12 @@ def test_session3_transaction_pattern_is_reused():
     # No premature commit inside the repository layer (staged write only)
     assert "db.commit" not in stage_source
 
+    # One unit of work: the transaction() helper owns commit and rollback,
+    # so the service never calls them by hand.
     service_source = inspect.getsource(TaskService.update_task_status)
-    assert service_source.count("await db.commit()") == 1
-    assert service_source.count("await db.rollback()") == 1
+    assert service_source.count("async with transaction(db):") == 1
+    assert "db.commit()" not in service_source
+    assert "db.rollback()" not in service_source
     assert "TaskRepository.stage_update_status(" in service_source
 
 

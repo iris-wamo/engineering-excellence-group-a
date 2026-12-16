@@ -1,0 +1,36 @@
+PATCH /tasks/{task_id}/status traces (console exporter), baseline vs outage.
+
+== baseline: trace_id 6ab5424407c00ba5411e97d48d20d15f  HTTP 200  19.6 ms
+  SERVER   PATCH /tasks/{task_id}/status          19.6 ms  UNSET
+  CLIENT   connect                                 0.1 ms  UNSET  postgresql
+  CLIENT   SELECT                                  1.1 ms  UNSET  postgresql SELECT "user".id, "user".name, "user".username,
+  INTERNAL TaskService.update_task_status         10.8 ms  UNSET
+  CLIENT   SELECT                                  0.6 ms  UNSET  postgresql SELECT task.id, task.revision, task.project_id,
+  CLIENT   SELECT                                  0.6 ms  UNSET  postgresql SELECT project_member.member_role
+  CLIENT   UPDATE                                  0.6 ms  UNSET  postgresql UPDATE task SET revision=$1::INTEGER, status=$2:
+  CLIENT   INSERT                                  0.7 ms  UNSET  postgresql INSERT INTO activity_log (id, task_id, actor_id,
+  CLIENT   INSERT                                  0.7 ms  UNSET  postgresql INSERT INTO task_status_history (id, task_id, pr
+  CLIENT   connect                                 0.1 ms  UNSET  postgresql
+  CLIENT   SELECT                                  0.7 ms  UNSET  postgresql SELECT task.id, task.revision, task.project_id,
+  CLIENT   XADD                                    0.4 ms  UNSET  redis XADD ? ? ? ? ? ? ?
+  CLIENT   PUBLISH                                 0.3 ms  UNSET  redis PUBLISH ? ?
+  CLIENT   SELECT                                  1.7 ms  UNSET  postgresql SELECT project_member.user_id
+  CLIENT   DEL                                     1.6 ms  UNSET  redis DEL ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ?
+
+== outage: trace_id 215c1b458a34dc6a02b55882f4f12884  HTTP 200  19.6 ms
+  SERVER   PATCH /tasks/{task_id}/status          19.6 ms  UNSET
+  CLIENT   connect                                 0.1 ms  UNSET  postgresql
+  CLIENT   SELECT                                  0.9 ms  UNSET  postgresql SELECT "user".id, "user".name, "user".username,
+  INTERNAL TaskService.update_task_status         11.8 ms  UNSET
+  CLIENT   SELECT                                  1.9 ms  UNSET  postgresql SELECT task.id, task.revision, task.project_id,
+  CLIENT   SELECT                                  0.4 ms  UNSET  postgresql SELECT project_member.member_role
+  CLIENT   UPDATE                                  0.6 ms  UNSET  postgresql UPDATE task SET revision=$1::INTEGER, status=$2:
+  CLIENT   INSERT                                  0.5 ms  UNSET  postgresql INSERT INTO activity_log (id, task_id, actor_id,
+  CLIENT   INSERT                                  0.4 ms  UNSET  postgresql INSERT INTO task_status_history (id, task_id, pr
+  CLIENT   connect                                 0.1 ms  UNSET  postgresql
+  CLIENT   SELECT                                  0.8 ms  UNSET  postgresql SELECT task.id, task.revision, task.project_id,
+  CLIENT   XADD                                    1.8 ms  ERROR  redis XADD ? ? ? ? ? ? ?
+           -> redis.exceptions.ConnectionError: Error 111 connecting to localhost:6379. Connect call failed ('127.0.0.1', 6379).
+  CLIENT   SELECT                                  1.3 ms  UNSET  postgresql SELECT project_member.user_id
+  CLIENT   DEL                                     1.3 ms  ERROR  redis DEL ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ?
+           -> redis.exceptions.ConnectionError: Error 111 connecting to localhost:6379. Connect call failed ('127.0.0.1', 6379).

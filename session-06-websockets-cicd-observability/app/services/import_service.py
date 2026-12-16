@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
@@ -7,6 +8,7 @@ from uuid import UUID, uuid4
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import ValidationError
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.project import Project
@@ -22,6 +24,10 @@ from app.schemas.import_schema import (
 )
 
 COLLECTION_NAME = "raw_task_imports"
+IMPORT_DB_FAILURE_REASON = "The normalized task could not be saved"
+IMPORT_INTERNAL_FAILURE_REASON = "Internal error while processing the import"
+
+logger = logging.getLogger("taskflow.imports")
 
 
 class ImportNormalizationError(ValueError):
@@ -101,28 +107,76 @@ class ImportService:
                 received_at=received_at,
                 processed_at=processed_at,
             )
-        except Exception as exc:
+        except ImportNormalizationError as exc:
+            # Bad input: the message is written for the caller.
             await db_pg.rollback()
-            processed_at = ImportService._utc_now()
-            failure_reason = str(exc)
+            return await ImportService._fail_import(
+                db_mongo,
+                import_object_id,
+                import_id,
+                trace_id,
+                request,
+                payload_dict,
+                received_at,
+                reason=str(exc),
+            )
+        except SQLAlchemyError:
+            # Don't return the database's error text to the caller.
+            await db_pg.rollback()
+            logger.exception("import %s: normalized task not saved", import_id)
+            return await ImportService._fail_import(
+                db_mongo,
+                import_object_id,
+                import_id,
+                trace_id,
+                request,
+                payload_dict,
+                received_at,
+                reason=IMPORT_DB_FAILURE_REASON,
+            )
+        except Exception:
+            # A bug: keep the trace in Mongo, then let it surface as a 500
+            # instead of disguising it as a failed import.
+            await db_pg.rollback()
             await ImportService._mark_import_failed(
                 db_mongo=db_mongo,
                 import_object_id=import_object_id,
-                failure_reason=failure_reason,
-                processed_at=processed_at,
+                failure_reason=IMPORT_INTERNAL_FAILURE_REASON,
+                processed_at=ImportService._utc_now(),
             )
-            return ImportService._build_response(
-                import_id=import_id,
-                trace_id=trace_id,
-                source=request.source,
-                payload=payload_dict,
-                status=RawImportStatus.FAILED,
-                task_id=None,
-                normalized_records=[],
-                error_message=failure_reason,
-                received_at=received_at,
-                processed_at=processed_at,
-            )
+            raise
+
+    @staticmethod
+    async def _fail_import(
+        db_mongo: AsyncIOMotorDatabase[Any],
+        import_object_id: Any,
+        import_id: str,
+        trace_id: str,
+        request: RawTaskImportRequest,
+        payload_dict: dict[str, Any],
+        received_at: datetime,
+        *,
+        reason: str,
+    ) -> RawTaskImportResponse:
+        processed_at = ImportService._utc_now()
+        await ImportService._mark_import_failed(
+            db_mongo=db_mongo,
+            import_object_id=import_object_id,
+            failure_reason=reason,
+            processed_at=processed_at,
+        )
+        return ImportService._build_response(
+            import_id=import_id,
+            trace_id=trace_id,
+            source=request.source,
+            payload=payload_dict,
+            status=RawImportStatus.FAILED,
+            task_id=None,
+            normalized_records=[],
+            error_message=reason,
+            received_at=received_at,
+            processed_at=processed_at,
+        )
 
     @staticmethod
     async def list_raw_imports(

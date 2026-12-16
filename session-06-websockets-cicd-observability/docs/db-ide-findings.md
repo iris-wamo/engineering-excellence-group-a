@@ -47,7 +47,7 @@ This document details the findings from inspecting the `taskflow` PostgreSQL dat
 #### Schema Quality Highlights:
 * **UUID Primary Keys**: All entity IDs use native PostgreSQL `UUID` (`uuid_generate_v4()` or Python `uuid4`), preventing ID enumeration attacks.
 * **Cascade Delete Protection**: `task` $\rightarrow$ `project` uses `ON DELETE CASCADE` so deleting a project automatically cleans up child tasks without leaving orphaned rows.
-* **Timestamp Normalization**: All timestamps (`created_at`, `updated_at`) use `TIMESTAMP WITHOUT TIME ZONE` normalized to UTC.
+* **Timestamp Normalization**: All timestamps are `TIMESTAMP WITH TIME ZONE` in UTC since #84 (migration `c8e1f4a6b259`; before that they were naive UTC). The models use `UTCDateTime` (`app/db/types.py`), which never passes a naive value to asyncpg: the driver would read it as the machine's local time.
 
 ---
 

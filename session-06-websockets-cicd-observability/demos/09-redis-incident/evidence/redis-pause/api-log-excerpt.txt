@@ -1,0 +1,33 @@
+API log excerpt. Outage window 10:02:53Z to 10:04:55Z (UTC).
+
+Lines per level during the outage window: {"WARNING": 107, "INFO": 48, "ERROR": 23}
+Top messages during the outage window:
+     72  WARNING  taskflow.summary_cache           summary cache
+     11  WARNING  app.api.v1.routes.health         readiness check failed
+     11  ERROR    taskflow.http                    GET /health/ready -> 503
+      1  WARNING  taskflow.events                  event task.status_changed 5bd696c6-a0ac-45e1-80b4-19ba8f5daf
+      1  WARNING  taskflow.events                  event task.assigned 6c0d4b3d-d03f-4121-b684-a186ef8b4b53 not
+      1  ERROR    taskflow.worker.dispatch         assignment notification 21706990-9b4c-4b15-8985-b9abe32a6a07
+      1  WARNING  taskflow.events                  event task.status_changed e70f572a-107c-475e-a02a-a0e33f5969
+      1  WARNING  taskflow.events                  event task.assigned ee652843-ca3d-4636-b4f0-98856f4b1112 not
+
+# baseline: status update request log
+{"timestamp": "2026-12-14T10:01:53.550Z", "level": "INFO", "logger": "taskflow.http", "service": "api", "message": "PATCH /tasks/{task_id}/status -> 200", "request_id": "1aa19105d64a44228df1212ea19ce3e5", "trace_id": "4709d80b7f8d13c660ca3aa57dec5885", "span_id": "7190a2c33a7edf74", "user_id": "247cee3a-b1b8-400e-acd0-bbb8361a35c9", "event": "http_request", "operation": "PATCH /tasks/{task_id}/status", "outcome": "success", "duration_ms": 53.14, "http_method": "PATCH", "http_route": "/tasks/{task_id}/status", "status_code": 200, "task_id": "194c704c-e50b-456b-aab7-1c8dcd0e2ffb"}
+
+# outage: readiness turns 503
+{"timestamp": "2026-12-14T10:03:03.455Z", "level": "ERROR", "logger": "taskflow.http", "service": "api", "message": "GET /health/ready -> 503", "request_id": "9c564ed4dfb14bd596e297c09deea5ac", "event": "http_request", "operation": "GET /health/ready", "outcome": "server_error", "duration_ms": 2002.78, "error_category": "server_error", "http_method": "GET", "http_route": "/health/ready", "status_code": 503}
+
+# outage: readiness check names the failing dependency
+{"timestamp": "2026-12-14T10:03:03.454Z", "level": "WARNING", "logger": "app.api.v1.routes.health", "service": "api", "message": "readiness check failed", "request_id": "9c564ed4dfb14bd596e297c09deea5ac", "dependency": "redis", "error_type": "TimeoutError"}
+
+# outage: status update still returns 200
+{"timestamp": "2026-12-14T10:02:57.412Z", "level": "INFO", "logger": "taskflow.http", "service": "api", "message": "PATCH /tasks/{task_id}/status -> 200", "request_id": "7f7e34859e2d4b6a969b31d66cdbc3a8", "trace_id": "d384c703504f34b7fa6a7036e342fa14", "span_id": "ffb0da018fa67b53", "user_id": "247cee3a-b1b8-400e-acd0-bbb8361a35c9", "event": "http_request", "operation": "PATCH /tasks/{task_id}/status", "outcome": "success", "duration_ms": 1524.63, "http_method": "PATCH", "http_route": "/tasks/{task_id}/status", "status_code": 200, "task_id": "d68d3166-3ce2-4e07-96a5-636342b4bbbb"}
+
+# outage: task event not published (no WebSocket delivery)
+{"timestamp": "2026-12-14T10:02:56.903Z", "level": "WARNING", "logger": "taskflow.events", "service": "api", "message": "event task.status_changed 5bd696c6-a0ac-45e1-80b4-19ba8f5daf46 not published: TimeoutError()", "request_id": "7f7e34859e2d4b6a969b31d66cdbc3a8", "trace_id": "d384c703504f34b7fa6a7036e342fa14", "span_id": "31a20b61e9a31176", "user_id": "247cee3a-b1b8-400e-acd0-bbb8361a35c9"}
+
+# outage: assignment notification lost
+{"timestamp": "2026-12-14T10:03:00.942Z", "level": "ERROR", "logger": "taskflow.worker.dispatch", "service": "api", "message": "assignment notification 21706990-9b4c-4b15-8985-b9abe32a6a07 NOT queued: TimeoutError()", "request_id": "ba77fc342ad8457fb0257f0f5a24a146", "trace_id": "4e9d737fd13a718c2b4ec6be1398c49e", "span_id": "875dfe3e2dc30438", "user_id": "247cee3a-b1b8-400e-acd0-bbb8361a35c9"}
+
+# outage: summary cache bypassed
+{"timestamp": "2026-12-14T10:02:53.761Z", "level": "WARNING", "logger": "taskflow.summary_cache", "service": "api", "message": "summary cache: Redis unavailable (TimeoutError()), computing directly", "request_id": "766416c2578e4ecf8201e050f2b0ec8b", "trace_id": "ba43c20849cff315028ec8c8a20741ca", "span_id": "1b63df9097c8fa7c", "user_id": "247cee3a-b1b8-400e-acd0-bbb8361a35c9"}

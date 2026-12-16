@@ -14,6 +14,7 @@ from app.core.exceptions import (
     UsernameAlreadyExistsError,
     UserNotFoundError,
 )
+from app.db.transaction import transaction
 from app.models.user import User
 from app.repositories.project_repository import ProjectRepository
 from app.repositories.user_repository import UserRepository
@@ -115,13 +116,9 @@ class UserService:
             raise CannotChangeOwnRoleError()
 
         user = await UserService.get_user(db, user_id)
-        try:
+        async with transaction(db):
             if role == UserRole.MEMBER and user.role != UserRole.MEMBER:
                 await ProjectRepository.downgrade_managerships(db, user_id)
             user.role = role
-            await db.commit()
-        except Exception:
-            await db.rollback()
-            raise
         await db.refresh(user)
         return user

@@ -18,6 +18,7 @@ from app.core.exceptions import (
     ProjectMemberNotFoundError,
     ProjectNotFoundError,
 )
+from app.db.transaction import transaction
 from app.models.project import Project, ProjectStatus
 from app.models.user import User
 from app.repositories.project_repository import ProjectRepository
@@ -76,11 +77,7 @@ class ProjectService:
 
         data = payload.model_dump(exclude={"owner_id"})
 
-        # Strip timezone info to match DB column type (TIMESTAMP WITHOUT TIME ZONE)
-        if data.get("deadline") and data["deadline"].tzinfo is not None:
-            data["deadline"] = data["deadline"].replace(tzinfo=None)
-
-        try:
+        async with transaction(db):
             project = ProjectRepository.stage_create(db, owner_id=owner_id, **data)
             await db.flush()
             if manager_id is not None:
@@ -90,10 +87,6 @@ class ProjectService:
                     user_id=manager_id,
                     member_role=ProjectRole.MANAGER,
                 )
-            await db.commit()
-        except Exception:
-            await db.rollback()
-            raise
         await db.refresh(project)
         return project
 
@@ -154,17 +147,13 @@ class ProjectService:
         if await ProjectRepository.get_membership(db, project_id, user_id):
             raise AlreadyProjectMemberError()
 
-        try:
+        async with transaction(db):
             ProjectRepository.stage_add_member(
                 db,
                 project_id=project_id,
                 user_id=user_id,
                 member_role=ProjectRole.MEMBER,
             )
-            await db.commit()
-        except Exception:
-            await db.rollback()
-            raise
         return to_member_response(ProjectRole.MEMBER, user)
 
     @staticmethod
@@ -180,7 +169,7 @@ class ProjectService:
         user = await _require_manager_role(db, user_id)
 
         membership = await ProjectRepository.get_membership(db, project_id, user_id)
-        try:
+        async with transaction(db):
             if membership is None:
                 ProjectRepository.stage_add_member(
                     db,
@@ -190,10 +179,6 @@ class ProjectService:
                 )
             else:
                 membership.member_role = ProjectRole.MANAGER
-            await db.commit()
-        except Exception:
-            await db.rollback()
-            raise
         return to_member_response(ProjectRole.MANAGER, user)
 
     @staticmethod
@@ -213,9 +198,5 @@ class ProjectService:
         if membership.member_role == ProjectRole.MANAGER and not access.is_admin:
             raise ForbiddenError("Only an admin can remove a project manager")
 
-        try:
+        async with transaction(db):
             await ProjectRepository.stage_remove_member(db, membership)
-            await db.commit()
-        except Exception:
-            await db.rollback()
-            raise

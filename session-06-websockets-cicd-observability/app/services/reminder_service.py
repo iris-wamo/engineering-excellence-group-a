@@ -18,7 +18,7 @@ import enum
 import logging
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -26,13 +26,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.db.types import as_utc
 from app.repositories.notification_repository import NotificationRepository
 from app.repositories.reminder_repository import ReminderCandidate, ReminderRepository
 
 logger = logging.getLogger("taskflow.reminders")
 
 REMINDER_NOTIFICATION_TYPE = "unread_reminder"
-_EPOCH = datetime(1970, 1, 1)
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 class ReminderOutcome(enum.StrEnum):
@@ -79,19 +80,21 @@ class RunSummary:
 
 
 def window_start_for(now: datetime, window: timedelta) -> datetime:
-    """Start of the fixed, epoch-aligned window containing ``now`` (naive UTC).
+    """Start of the fixed, epoch-aligned window containing ``now`` (aware UTC).
+
+    A naive ``now`` is taken to be UTC.
 
     Fixed buckets give every run in the same window the same key, which is
     what lets a unique constraint enforce "one per window" atomically.
     """
-    return _EPOCH + ((now - _EPOCH) // window) * window
+    return _EPOCH + ((as_utc(now) - _EPOCH) // window) * window
 
 
 def reminder_message(unread_count: int, oldest_unread_at: datetime) -> str:
     noun = "notification" if unread_count == 1 else "notifications"
     return (
         f"You have {unread_count} unread {noun}; the oldest is from "
-        f"{oldest_unread_at:%Y-%m-%d %H:%M} UTC."
+        f"{as_utc(oldest_unread_at):%Y-%m-%d %H:%M} UTC."
     )
 
 
@@ -150,10 +153,11 @@ async def run_unread_reminders(
 ) -> RunSummary:
     """Remind every eligible user once for the window containing ``now``.
 
-    ``now`` is naive UTC (the same convention as the notification table).
+    ``now`` is UTC; a naive value is taken to be UTC.
     Database connection errors propagate so the run fails visibly; whatever
     was committed stays committed, and the next run continues idempotently.
     """
+    now = as_utc(now)
     window_start = window_start_for(now, config.window)
     cutoff = now - config.threshold
     oldest_allowed = now - config.max_age

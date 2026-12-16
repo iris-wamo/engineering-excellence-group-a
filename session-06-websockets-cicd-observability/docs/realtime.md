@@ -49,12 +49,12 @@ publishes it to Redis Pub/Sub. WebSocket fan-out consumes Pub/Sub only:
 - The Stream retains up to 10,000 events, but no WebSocket consumer group or
   replay cursor is implemented. Its presence does not make socket delivery
   durable.
-- A transactional outbox would atomically record the event with the database
-  change, then retry publication until acknowledged. Redis Streams with
-  consumer groups can provide durable consumption and replay when paired with
-  persisted per-client cursors and retention policy. These approaches add
-  operational and duplicate-handling requirements and are not implemented by
-  this work.
+- Since #84 a transactional outbox records each event in the same transaction
+  as the change and the relay retries publication, so an event is no longer
+  lost when Redis is down at commit time ([outbox.md](outbox.md)). Delivery to
+  *connected sockets* is still Pub/Sub: a client offline during the publish
+  does not get it replayed. Redis Streams with consumer groups and persisted
+  per-client cursors would be needed for that, and are not implemented.
 
 There is no global ordering guarantee across tasks or API instances. Task
 revisions provide per-task ordering; clients accept only the next revision and

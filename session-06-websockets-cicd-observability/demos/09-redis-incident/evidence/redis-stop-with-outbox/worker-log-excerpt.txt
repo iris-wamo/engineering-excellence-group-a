@@ -1,0 +1,1 @@
+{"timestamp": "2026-12-16T13:59:37.460Z", "level": "INFO", "logger": "app.worker.tasks", "service": "worker", "message": "outbox relay sent=27 failed=0 purged=0", "request_id": null, "trace_id": "99b3e1c0f9da7fd75ea22db27aab0e0f", "span_id": "caba11eb9d75e84a", "celery_task_id": "1de49a40-5d0f-49f8-a561-758c604a5f2f", "celery_task_name": "taskflow.relay_outbox", "attempt": 1}

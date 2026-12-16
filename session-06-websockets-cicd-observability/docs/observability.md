@@ -231,20 +231,17 @@ With the observability stack running (`make obs-up`), open Jaeger at
 
 ### Propagating trace context into Celery and Redis work
 
-Not implemented (stretch). Today a Celery job and a Redis stream consumer start
-a new trace; they are linked to the API request only through `request_id`.
-To continue the same trace:
-
-1. **Celery.** Add `opentelemetry-instrumentation-celery` and call
-   `CeleryInstrumentor().instrument()` in the `worker_process_init` signal (once
-   per prefork child, after the fork, together with a `TracerProvider` whose
-   exporter is created in the child). On the API side the same instrumentor
-   injects the W3C `traceparent` header into the task message on
-   `before_task_publish`; the worker extracts it on `task_prerun`, so
-   `run/taskflow.send_assignment_notification` becomes a child of the
-   `PATCH /tasks/{task_id}/assign` span. This sits next to the existing
-   `taskflow_request_id` header in `app/observability/celery_metrics.py`.
-2. **Redis Pub/Sub and Streams.** Messages have no headers, so put the context
+1. **Celery (done in #84).** The API instruments Celery
+   (`CeleryInstrumentor`), which adds the W3C `traceparent` header to each job
+   it queues. Each worker process sets up its own tracer in
+   `worker_process_init`, after the fork (`app/observability/celery_tracing.py`,
+   service name `taskflow-worker`), and continues that trace: in Jaeger,
+   `run/taskflow.send_assignment_notification` and its SQL spans sit under the
+   `POST /tasks/{task_id}/assign` request. Jobs sent later by the outbox relay
+   start their own trace. Test: `tests/integration/test_celery_tracing.py` runs
+   a real worker and checks the request, queue and run spans share one
+   `trace_id`.
+2. **Redis Pub/Sub and Streams (not implemented).** Messages have no headers, so put the context
    in the payload: in `app/events/publisher.py` call
    `opentelemetry.propagate.inject(carrier)` and add `carrier["traceparent"]`
    to the event envelope; in the consumer, `ctx = propagate.extract(event)` and
