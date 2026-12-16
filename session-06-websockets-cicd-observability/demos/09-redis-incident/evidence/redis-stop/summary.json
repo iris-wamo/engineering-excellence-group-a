@@ -1,0 +1,84 @@
+{
+  "phases": {
+    "baseline": {
+      "ticks": 30,
+      "status_update_2xx": 30,
+      "ws_delivered": 30,
+      "notification_queued": 30,
+      "assign_2xx": 30,
+      "summary_cache_hits": 30,
+      "summary_ms_p50": 7.8,
+      "summary_ms_max": 13.3,
+      "ready_200": 30
+    },
+    "outage": {
+      "ticks": 34,
+      "status_update_2xx": 34,
+      "ws_delivered": 0,
+      "notification_queued": 0,
+      "assign_2xx": 34,
+      "summary_cache_hits": 0,
+      "summary_ms_p50": 316.2,
+      "summary_ms_max": 320.2,
+      "ready_200": 0
+    },
+    "recovery": {
+      "ticks": 30,
+      "status_update_2xx": 30,
+      "ws_delivered": 27,
+      "notification_queued": 30,
+      "assign_2xx": 30,
+      "summary_cache_hits": 30,
+      "summary_ms_p50": 7.5,
+      "summary_ms_max": 9.7,
+      "ready_200": 30
+    }
+  },
+  "timeline": {
+    "fault_injected_t": 60.56,
+    "restored_t": 182.11,
+    "readiness_broken_after_s": 0.0,
+    "ws_delivery_broken_after_s": 0.0,
+    "notification_queued_broken_after_s": 0.0,
+    "summary_cached_broken_after_s": 0.0,
+    "readiness_restored_after_s": 0.0,
+    "ws_delivery_restored_after_s": 7.1,
+    "notification_queued_restored_after_s": 0.0,
+    "summary_cached_restored_after_s": 0.0
+  },
+  "detection": {
+    "alert": "TaskflowApiNotReady",
+    "rule": "probe_success == 0 for 60s",
+    "readiness_failed_after_s": 0.0,
+    "fires_earliest_after_s": 60.0,
+    "fires_latest_after_s": 90.0
+  },
+  "metric_deltas": {
+    "celery_task_succeeded_total{task_name=\"taskflow.send_assignment_notification\"}": {
+      "baseline": 30.0,
+      "outage": 0.0,
+      "recovery": 35.0
+    },
+    "http_requests_total{method=\"GET\",route=\"/tasks/summary\",status_class=\"2xx\"}": {
+      "baseline": 60.0,
+      "outage": 68.0,
+      "recovery": 60.0
+    },
+    "http_requests_total{method=\"PATCH\",route=\"/tasks/{task_id}/status\",status_class=\"2xx\"}": {
+      "baseline": 30.0,
+      "outage": 34.0,
+      "recovery": 30.0
+    },
+    "http_requests_total{method=\"POST\",route=\"/tasks/{task_id}/assign\",status_class=\"2xx\"}": {
+      "baseline": 30.0,
+      "outage": 34.0,
+      "recovery": 30.0
+    },
+    "ws_messages_sent_total": {
+      "baseline": 60.0,
+      "outage": 0.0,
+      "recovery": 55.0
+    }
+  },
+  "websocket_reconnects": 0
+}

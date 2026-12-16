@@ -210,3 +210,40 @@ DURATION ?= 120
 USERS ?= 10
 slo-load:
 	RPS=$(RPS) DURATION=$(DURATION) USERS=$(USERS) uv run --group load python -m scripts.slo_load
+
+.PHONY: incident-redis-down incident-restore incident-status incident-drive incident-run
+
+INCIDENT_MODE ?= stop
+INCIDENT_MAKE = $(MAKE) --no-print-directory
+INCIDENT_OUT ?= demos/09-redis-incident/evidence/run-$(shell date +%Y%m%d-%H%M%S)
+
+incident-redis-down:
+	@date -u +"%Y-%m-%dT%H:%M:%SZ fault injected: redis $(INCIDENT_MODE)"
+ifeq ($(INCIDENT_MODE),pause)
+	docker compose pause redis
+else
+	docker compose stop redis
+endif
+
+incident-restore:
+	@date -u +"%Y-%m-%dT%H:%M:%SZ mitigation: restore redis"
+	-docker compose unpause redis 2>/dev/null
+	docker compose start redis
+	@until [ "$$(docker inspect -f '{{.State.Health.Status}}' $$(docker compose ps -q redis))" = "healthy" ]; do sleep 1; done
+	@date -u +"%Y-%m-%dT%H:%M:%SZ redis healthy"
+	$(MAKE) incident-status
+
+incident-status:
+	@docker compose ps redis
+	@curl -s -w "  HTTP %{http_code}\n" $(API_URL)/health/ready
+
+incident-drive:
+	uv run python -m scripts.incident_drive --base-url $(API_URL) --worker-metrics http://localhost:$(CELERY_METRICS_PORT)/metrics --baseline 1000000
+
+incident-run:
+	uv run python -m scripts.incident_drive --base-url $(API_URL) \
+		--worker-metrics http://localhost:$(CELERY_METRICS_PORT)/metrics \
+		--baseline 60 --outage 120 --recovery 60 \
+		--down-cmd "$(INCIDENT_MAKE) incident-redis-down INCIDENT_MODE=$(INCIDENT_MODE)" \
+		--up-cmd "$(INCIDENT_MAKE) incident-restore" \
+		--out $(INCIDENT_OUT)
