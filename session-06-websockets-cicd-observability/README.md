@@ -20,6 +20,23 @@ and adds real-time updates, a release pipeline and production-style observabilit
 
 CI quality gate (checks, pinning, branch protection): [docs/ci-cd.md](docs/ci-cd.md).
 
+Releases ([docs/release.md](docs/release.md)):
+
+- **Staging:** every merge to `dev` builds the image once, pushes it to GHCR and deploys it to staging, with automatic rollback.
+- **Production on Iris:** a merge to `main` builds the image, waits for approval in the `iris-approval` environment, then asks the Iris deploy agent to run that exact digest; see [docs/release.md](docs/release.md#production-on-iris) ([#87](https://github.com/iris-wamo/engineering-excellence-group-a/issues/87)).
+- **`GET /version`:** which release is running (`version`, `git_sha`, `environment`); the Iris agent checks it after every deploy. See [docs/ci-cd.md](docs/ci-cd.md#health-endpoints).
+
+Hardening from [#84](https://github.com/iris-wamo/engineering-excellence-group-a/issues/84):
+
+- **Image:** multi-stage, non-root, no dev tools or tests in the release image; see [docs/ci-cd.md](docs/ci-cd.md#what-is-in-the-image).
+- **Database:** one `transaction()` helper owns commit/rollback (`app/db/transaction.py`); the pool checks connections before use and every statement has a server-side timeout (`DB_POOL_*`, `DB_STATEMENT_TIMEOUT_MS`).
+- **Failed jobs:** kept in a dead-letter list and replayable (`make dlq-list`, `make dlq-replay`); see [docs/s5-09-assignment-notification.md](docs/s5-09-assignment-notification.md#7-dead-letter-list-84).
+- **Transactional outbox:** task events and notification jobs are written in the same transaction as the change, so a Redis or broker outage delays them instead of losing them; see [docs/outbox.md](docs/outbox.md).
+- **Timestamps:** every column is `timestamptz` in UTC; a deadline sent with an offset is converted, no longer shifted (migration `c8e1f4a6b259`).
+- **Traces across the worker:** a job's spans continue the trace of the request that queued it; see [docs/observability.md](docs/observability.md#propagating-trace-context-into-celery-and-redis-work).
+- **Imports:** a database error no longer returns its raw text to the caller, and a bug surfaces as a 500 instead of a "failed" import.
+- **Postmortem:** [Can't locate revision after testing an unmerged migration](docs/postmortem-alembic-unknown-revision.md).
+
 Each ticket adds its own section and docs link below as it lands. The sections
 that follow describe the Session 5 baseline this session builds on.
 
