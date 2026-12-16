@@ -77,11 +77,7 @@ class ProjectService:
 
         data = payload.model_dump(exclude={"owner_id"})
 
-        # Strip timezone info to match DB column type (TIMESTAMP WITHOUT TIME ZONE)
-        if data.get("deadline") and data["deadline"].tzinfo is not None:
-            data["deadline"] = data["deadline"].replace(tzinfo=None)
-
-        try:
+        async with transaction(db):
             project = ProjectRepository.stage_create(db, owner_id=owner_id, **data)
             await db.flush()
             if manager_id is not None:
