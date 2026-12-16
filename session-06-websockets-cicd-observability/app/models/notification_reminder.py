@@ -3,10 +3,11 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import UUID, DateTime, ForeignKey, Integer, UniqueConstraint
+from sqlalchemy import UUID, ForeignKey, Integer, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
+from app.db.types import UTCDateTime
 
 
 class NotificationReminder(Base):
@@ -32,7 +33,7 @@ class NotificationReminder(Base):
         UUID(as_uuid=True), ForeignKey("user.id", ondelete="CASCADE"), nullable=False
     )
     # Start of the fixed, epoch-aligned window this reminder belongs to (UTC).
-    window_start: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    window_start: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
     notification_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("notification.id", ondelete="CASCADE"),
@@ -40,11 +41,11 @@ class NotificationReminder(Base):
         unique=True,
     )
     unread_count: Mapped[int] = mapped_column(Integer, nullable=False)
-    oldest_unread_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    oldest_unread_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime,
+        UTCDateTime(),
         nullable=False,
-        default=lambda: datetime.now(UTC).replace(tzinfo=None),
+        default=lambda: datetime.now(UTC),
     )
 
     def __repr__(self) -> str:

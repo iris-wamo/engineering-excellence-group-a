@@ -11,6 +11,12 @@ services:
       - TRACING_SERVICE_NAME=taskflow-api
       - OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318
 
+  # Traces continue from the API request into the job it queued.
+  celery-worker:
+    environment:
+      - TRACING_EXPORTER=otlp
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318
+
   prometheus:
     image: prom/prometheus:v3.5.0
     command:

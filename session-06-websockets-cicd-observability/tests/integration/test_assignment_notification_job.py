@@ -21,6 +21,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+import app.worker.dead_letter as dead_letter_module
 import app.worker.tasks as worker_tasks
 from app.auth.roles import UserRole
 from app.core.config import settings
@@ -38,6 +39,7 @@ from app.services.notification_service import (
 )
 from app.worker.celery_app import celery_app
 from app.worker.db import run_async
+from app.worker.dead_letter import DeadLetter
 from app.worker.tasks import send_assignment_notification
 
 SessionFactory = async_sessionmaker[AsyncSession]
@@ -51,6 +53,19 @@ def worker_db(monkeypatch: pytest.MonkeyPatch) -> Iterator[SessionFactory]:
     monkeypatch.setattr(worker_tasks, "WorkerSessionLocal", factory)
     yield factory
     run_async(engine.dispose())
+
+
+@pytest.fixture(autouse=True)
+def dead_letters(monkeypatch: pytest.MonkeyPatch) -> list[DeadLetter]:
+    """Capture dead letters instead of writing to the real Redis list."""
+    recorded: list[DeadLetter] = []
+
+    def _record(entry: DeadLetter) -> bool:
+        recorded.append(entry)
+        return True
+
+    monkeypatch.setattr(dead_letter_module, "record_dead_letter", _record)
+    return recorded
 
 
 @pytest.fixture(autouse=True)
@@ -177,7 +192,7 @@ def test_task_retry_policy_is_configured() -> None:
 
 
 def test_success_creates_one_notification(
-    worker_db: SessionFactory, delivery_calls: list
+    worker_db: SessionFactory, delivery_calls: list, dead_letters: list[DeadLetter]
 ) -> None:
     ids = _seed_sync(worker_db)
 
@@ -194,6 +209,7 @@ def test_success_creates_one_notification(
     assert row.is_read is False
     assert "Ship S5-09" in row.message and "Lead" in row.message
     assert result.result["notification_id"] == str(row.id)
+    assert dead_letters == []
 
 
 def test_retry_then_success_with_fail_first_n_flag(
@@ -242,8 +258,9 @@ def test_gives_up_after_max_retries(
     worker_db: SessionFactory,
     delivery_calls: list,
     monkeypatch: pytest.MonkeyPatch,
+    dead_letters: list[DeadLetter],
 ) -> None:
-    """1 attempt + 5 retries, then FAILURE; nothing is written."""
+    """1 attempt + 5 retries, then FAILURE and a dead letter; nothing is written."""
     monkeypatch.setattr(settings, "NOTIFICATION_FAIL_FIRST_N", 100)
     ids = _seed_sync(worker_db)
 
@@ -254,10 +271,16 @@ def test_gives_up_after_max_retries(
     assert "attempt 6" in str(result.result)
     assert delivery_calls == []
     assert _notifications(worker_db, ids["task_id"]) == []
+    [letter] = dead_letters
+    assert letter.reason == "retries_exhausted"
+    assert letter.task_name == "taskflow.send_assignment_notification"
+    assert letter.task_args == [str(ids["history_id"])]
+    assert letter.attempts == 6
+    assert "TransientNotificationError" in letter.error
 
 
 def test_no_retry_when_task_deleted(
-    worker_db: SessionFactory, delivery_calls: list
+    worker_db: SessionFactory, delivery_calls: list, dead_letters: list[DeadLetter]
 ) -> None:
     ids = _seed_sync(worker_db)
     _delete(worker_db, Task, ids["task_id"])  # cascades to the history row
@@ -269,6 +292,9 @@ def test_no_retry_when_task_deleted(
     assert "not found" in result.result["reason"]
     assert result.result["attempts"] == 1
     assert len(delivery_calls) == 1
+    [letter] = dead_letters
+    assert letter.reason == "permanent"
+    assert letter.task_args == [str(ids["history_id"])]
 
 
 def test_no_retry_when_assignee_deleted(
@@ -286,7 +312,9 @@ def test_no_retry_when_assignee_deleted(
     assert _notifications(worker_db, ids["task_id"]) == []
 
 
-def test_no_retry_on_invalid_arguments(delivery_calls: list) -> None:
+def test_no_retry_on_invalid_arguments(
+    delivery_calls: list, dead_letters: list[DeadLetter]
+) -> None:
     result = send_assignment_notification.delay("not-a-uuid")
 
     assert result.state == "SUCCESS"
@@ -294,6 +322,9 @@ def test_no_retry_on_invalid_arguments(delivery_calls: list) -> None:
     assert result.result["reason"] == "invalid"
     assert result.result["attempts"] == 1
     assert delivery_calls == []
+    [letter] = dead_letters
+    assert letter.reason == "permanent"
+    assert letter.task_args == ["not-a-uuid"]
 
 
 @pytest.mark.usefixtures("worker_db")

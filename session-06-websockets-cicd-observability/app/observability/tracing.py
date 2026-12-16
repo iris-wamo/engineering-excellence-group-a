@@ -7,6 +7,7 @@ from typing import Any, ParamSpec, TypeVar
 
 from fastapi import FastAPI
 from opentelemetry import trace
+from opentelemetry.instrumentation.celery import CeleryInstrumentor
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.redis import RedisInstrumentor
 from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
@@ -73,9 +74,30 @@ def instrument_api(app: FastAPI, engine: AsyncEngine) -> None:
     sqlalchemy = SQLAlchemyInstrumentor()
     if not sqlalchemy.is_instrumented_by_opentelemetry:
         sqlalchemy.instrument(engine=engine.sync_engine)
+    _instrument_redis_and_celery()
+
+
+def instrument_worker(engine: AsyncEngine) -> None:
+    """Instrument a Celery worker process (call after the fork).
+
+    The job's span continues the trace whose context the API put in the
+    message headers, so one trace covers the request and the job it queued.
+    """
+    sqlalchemy = SQLAlchemyInstrumentor()
+    if not sqlalchemy.is_instrumented_by_opentelemetry:
+        sqlalchemy.instrument(engine=engine.sync_engine)
+    _instrument_redis_and_celery()
+
+
+def _instrument_redis_and_celery() -> None:
     redis = RedisInstrumentor()
     if not redis.is_instrumented_by_opentelemetry:
         redis.instrument()
+    # In the API: publishing a job adds the current trace context to its
+    # headers. In the worker: running the job continues that trace.
+    celery = CeleryInstrumentor()
+    if not celery.is_instrumented_by_opentelemetry:
+        celery.instrument()
 
 
 def traced(
