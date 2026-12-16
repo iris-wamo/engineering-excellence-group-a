@@ -1,0 +1,45 @@
+API log excerpt. Outage window 09:57:43Z to 09:59:45Z (UTC).
+
+Lines per level during the outage window: {"WARNING": 319, "INFO": 135, "ERROR": 657, "CRITICAL": 26}
+Top messages during the outage window:
+    591  ERROR    celery.backends.redis            Connection to Redis lost
+    203  WARNING  taskflow.summary_cache           summary cache
+     33  WARNING  app.api.v1.routes.health         readiness check failed
+     33  ERROR    taskflow.http                    GET /health/ready -> 503
+     26  CRITICAL celery.backends.asynchronous     Retry limit exceeded while trying to reconnect to the Celery
+     15  WARNING  taskflow.websocket               redis task event subscriber disconnected
+      1  WARNING  taskflow.events                  event task.status_changed 7eabd993-8cf9-48b7-a25e-1e5bdec8c3
+      1  WARNING  taskflow.events                  event task.assigned 8352390c-2c81-4ec6-81bb-04a730cfac46 not
+
+# baseline: status update request log
+{"timestamp": "2026-12-14T09:56:44.078Z", "level": "INFO", "logger": "taskflow.http", "service": "api", "message": "PATCH /tasks/{task_id}/status -> 200", "request_id": "0bf88b0365dd4bd1b2677b1b23c86229", "trace_id": "8ec25a4e766cf2c80d176591984b3045", "span_id": "ea204864c025ea1e", "user_id": "93225eaf-06da-470d-b527-0004600f1cc1", "event": "http_request", "operation": "PATCH /tasks/{task_id}/status", "outcome": "success", "duration_ms": 71.62, "http_method": "PATCH", "http_route": "/tasks/{task_id}/status", "status_code": 200, "task_id": "5b0098e3-4f9b-48f5-a386-2e95561b0a9f"}
+
+# outage: readiness turns 503
+{"timestamp": "2026-12-14T09:57:46.974Z", "level": "ERROR", "logger": "taskflow.http", "service": "api", "message": "GET /health/ready -> 503", "request_id": "cc8255569cc94aed9b94eb01b48f330d", "event": "http_request", "operation": "GET /health/ready", "outcome": "server_error", "duration_ms": 3.27, "error_category": "server_error", "http_method": "GET", "http_route": "/health/ready", "status_code": 503}
+
+# outage: readiness check names the failing dependency
+{"timestamp": "2026-12-14T09:57:46.973Z", "level": "WARNING", "logger": "app.api.v1.routes.health", "service": "api", "message": "readiness check failed", "request_id": "cc8255569cc94aed9b94eb01b48f330d", "dependency": "redis", "error_type": "ConnectionError"}
+
+# outage: status update still returns 200
+{"timestamp": "2026-12-14T09:57:44.435Z", "level": "INFO", "logger": "taskflow.http", "service": "api", "message": "PATCH /tasks/{task_id}/status -> 200", "request_id": "a8352f2d5a8b4380a591e75f1b000742", "trace_id": "64fcadebe86c2f99196d8a9afd401aa9", "span_id": "2f76df7a9603ad8f", "user_id": "93225eaf-06da-470d-b527-0004600f1cc1", "event": "http_request", "operation": "PATCH /tasks/{task_id}/status", "outcome": "success", "duration_ms": 20.34, "http_method": "PATCH", "http_route": "/tasks/{task_id}/status", "status_code": 200, "task_id": "ca036096-78fb-4b04-8f8f-582e12d4656b"}
+
+# outage: task event not published (no WebSocket delivery)
+{"timestamp": "2026-12-14T09:57:44.430Z", "level": "WARNING", "logger": "taskflow.events", "service": "api", "message": "event task.status_changed 7eabd993-8cf9-48b7-a25e-1e5bdec8c364 not published: ConnectionError(\"Error 111 connecting to localhost:6379. Connect call failed ('127.0.0.1', 6379).\")", "request_id": "a8352f2d5a8b4380a591e75f1b000742", "trace_id": "64fcadebe86c2f99196d8a9afd401aa9", "span_id": "c16df8edbb0fe7ac", "user_id": "93225eaf-06da-470d-b527-0004600f1cc1"}
+
+# outage: assignment notification lost
+{"timestamp": "2026-12-14T09:57:46.960Z", "level": "ERROR", "logger": "taskflow.worker.dispatch", "service": "api", "message": "assignment notification 966285a5-bdd4-46e2-8096-1cc780b92e01 NOT queued: TimeoutError()", "request_id": "ea275a5a8dd54ac59779e403ac86af0a", "trace_id": "470833c58744cdc5c4727511b9a8674b", "span_id": "fbfc5eeb810cce54", "user_id": "93225eaf-06da-470d-b527-0004600f1cc1"}
+
+# outage: summary cache bypassed
+{"timestamp": "2026-12-14T09:57:43.786Z", "level": "WARNING", "logger": "taskflow.summary_cache", "service": "api", "message": "summary cache: Redis unavailable (ConnectionError(\"Error 111 connecting to localhost:6379. Connect call failed ('127.0.0.1', 6379).\")), computing directly", "request_id": "3a828e5955984ea4b5303a8922816e0a", "trace_id": "f11e6cf383cd6f9a58fb191f8bd11e15", "span_id": "6279628851c7de7d", "user_id": "93225eaf-06da-470d-b527-0004600f1cc1"}
+
+# outage: WebSocket fan-out subscriber disconnected
+{"timestamp": "2026-12-14T09:57:43.771Z", "level": "WARNING", "logger": "taskflow.websocket", "service": "api", "message": "redis task event subscriber disconnected", "request_id": null, "ws_event": "redis_subscriber_error", "error_type": "ConnectionError"}
+
+# outage noise: Celery result backend retry storm in the API
+{"timestamp": "2026-12-14T09:57:49.663Z", "level": "ERROR", "logger": "celery.backends.redis", "service": "api", "message": "Connection to Redis lost: Retry (0/20) now.", "request_id": "6705b0321ba2414297dddc251ce9c6ff", "trace_id": "2c918f1d0d424d88ae544da5cda344e2", "span_id": "3a4b06a993426fcb", "user_id": "93225eaf-06da-470d-b527-0004600f1cc1"}
+
+# outage noise: Celery result backend gives up
+{"timestamp": "2026-12-14T09:58:08.720Z", "level": "CRITICAL", "logger": "celery.backends.asynchronous", "service": "api", "message": "\nRetry limit exceeded while trying to reconnect to the Celery result store\nbackend. The Celery application must be restarted.\n", "request_id": "6705b0321ba2414297dddc251ce9c6ff", "trace_id": "2c918f1d0d424d88ae544da5cda344e2", "span_id": "3a4b06a993426fcb", "user_id": "93225eaf-06da-470d-b527-0004600f1cc1"}
+
+# recovery: fan-out subscriber back
+{"timestamp": "2026-12-14T09:59:52.102Z", "level": "INFO", "logger": "taskflow.websocket", "service": "api", "message": "redis task event subscriber ready", "request_id": null, "ws_event": "redis_subscriber_ready"}

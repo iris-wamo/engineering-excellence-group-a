@@ -1,0 +1,34 @@
+PATCH /tasks/{task_id}/status traces (console exporter), baseline vs outage.
+
+== baseline: trace_id 489b8b79b2ce91af1ce639960a321d7d  HTTP 200  15.1 ms
+  SERVER   PATCH /tasks/{task_id}/status          15.1 ms  UNSET
+  CLIENT   connect                                 0.1 ms  UNSET  postgresql
+  CLIENT   SELECT                                  0.7 ms  UNSET  postgresql SELECT "user".id, "user".name, "user".username,
+  INTERNAL TaskService.update_task_status          8.6 ms  UNSET
+  CLIENT   SELECT                                  0.5 ms  UNSET  postgresql SELECT task.id, task.revision, task.project_id,
+  CLIENT   SELECT                                  0.4 ms  UNSET  postgresql SELECT project_member.member_role
+  CLIENT   UPDATE                                  0.7 ms  UNSET  postgresql UPDATE task SET revision=$1::INTEGER, status=$2:
+  CLIENT   INSERT                                  0.7 ms  UNSET  postgresql INSERT INTO activity_log (id, task_id, actor_id,
+  CLIENT   INSERT                                  0.5 ms  UNSET  postgresql INSERT INTO task_status_history (id, task_id, pr
+  CLIENT   connect                                 0.1 ms  UNSET  postgresql
+  CLIENT   SELECT                                  0.6 ms  UNSET  postgresql SELECT task.id, task.revision, task.project_id,
+  CLIENT   XADD                                    0.3 ms  UNSET  redis XADD ? ? ? ? ? ? ?
+  CLIENT   PUBLISH                                 0.1 ms  UNSET  redis PUBLISH ? ?
+  CLIENT   SELECT                                  1.4 ms  UNSET  postgresql SELECT project_member.user_id
+  CLIENT   DEL                                     0.7 ms  UNSET  redis DEL ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ?
+
+== outage: trace_id ff9b275c2cad3e0584e1419dd12b322b  HTTP 200  1520.7 ms
+  SERVER   PATCH /tasks/{task_id}/status        1520.7 ms  UNSET
+  CLIENT   connect                                 0.2 ms  UNSET  postgresql
+  CLIENT   SELECT                                  1.4 ms  UNSET  postgresql SELECT "user".id, "user".name, "user".username,
+  INTERNAL TaskService.update_task_status       1010.5 ms  UNSET
+  CLIENT   SELECT                                  0.8 ms  UNSET  postgresql SELECT task.id, task.revision, task.project_id,
+  CLIENT   SELECT                                  0.5 ms  UNSET  postgresql SELECT project_member.member_role
+  CLIENT   UPDATE                                  0.4 ms  UNSET  postgresql UPDATE task SET revision=$1::INTEGER, status=$2:
+  CLIENT   INSERT                                  0.6 ms  UNSET  postgresql INSERT INTO activity_log (id, task_id, actor_id,
+  CLIENT   INSERT                                  0.4 ms  UNSET  postgresql INSERT INTO task_status_history (id, task_id, pr
+  CLIENT   connect                                 0.1 ms  UNSET  postgresql
+  CLIENT   SELECT                                  0.7 ms  UNSET  postgresql SELECT task.id, task.revision, task.project_id,
+  CLIENT   XADD                                 1001.2 ms  UNSET  redis XADD ? ? ? ? ? ? ?
+  CLIENT   SELECT                                  1.6 ms  UNSET  postgresql SELECT project_member.user_id
+  CLIENT   DEL                                   501.1 ms  UNSET  redis DEL ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ?
