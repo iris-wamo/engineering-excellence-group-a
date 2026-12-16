@@ -674,6 +674,7 @@ dependencies = [
     { name = "motor" },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-exporter-otlp-proto-http" },
+    { name = "opentelemetry-instrumentation-celery" },
     { name = "opentelemetry-instrumentation-fastapi" },
     { name = "opentelemetry-instrumentation-redis" },
     { name = "opentelemetry-instrumentation-sqlalchemy" },
@@ -716,6 +717,7 @@ requires-dist = [
     { name = "motor", specifier = ">=3.6.0" },
     { name = "opentelemetry-api", specifier = ">=1.46.1" },
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.46.1" },
+    { name = "opentelemetry-instrumentation-celery", specifier = ">=0.67b1" },
     { name = "opentelemetry-instrumentation-fastapi", specifier = ">=0.67b1" },
     { name = "opentelemetry-instrumentation-redis", specifier = ">=0.67b1" },
     { name = "opentelemetry-instrumentation-sqlalchemy", specifier = ">=0.67b1" },
@@ -1547,6 +1549,20 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/44/63/9cd30604246a57c09ca1e78090db86f2fa7d74fdf3be2ac9061b6b63db94/opentelemetry_instrumentation_asgi-0.67b1.tar.gz", hash = "sha256:0e3454a7c3a7e689826031965446b21c5110cd701b6f85250e8af140283732cc", size = 29984, upload-time = "2026-12-04T21:31:51.377Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/e0/73/ea6d547f547045b036471467e73ab180b3cd3dff59a3219b31e795986650/opentelemetry_instrumentation_asgi-0.67b1-py3-none-any.whl", hash = "sha256:a33815f6d10777e62c409a35c2a3d342ae3c59cabe372394bb166fa0d02f1060", size = 16503, upload-time = "2026-12-04T21:31:00.472Z" },
+]
+
+[[package]]
+name = "opentelemetry-instrumentation-celery"
+version = "0.67b1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "opentelemetry-api" },
+    { name = "opentelemetry-instrumentation" },
+    { name = "opentelemetry-semantic-conventions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/38/d4/02087ea364b28f720c141b36b05a2f9a49b743484fca63e2dca7a58de79f/opentelemetry_instrumentation_celery-0.67b1.tar.gz", hash = "sha256:c604e70602da52c4df8a1d1c430e0c0c1fc78fc75e6f53d3ada7eab0c889ecf0", size = 20382, upload-time = "2026-12-04T21:31:55.887Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ee/e2/c056f22287730008a5e29d00bb7b9cf426aa8a99eb33b7129bd9c08d5422/opentelemetry_instrumentation_celery-0.67b1-py3-none-any.whl", hash = "sha256:ed3d62073f3e015146e75b7d67ffb99cdf2d3d0a11c3f8b0ca719cabfa466c53", size = 14643, upload-time = "2026-12-04T21:31:08.234Z" },
 ]
 
 [[package]]
