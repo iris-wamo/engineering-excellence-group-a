@@ -37,10 +37,17 @@ def _task(status: TaskStatus = TaskStatus.TODO) -> SimpleNamespace:
 
 
 def _db(calls: list[str]) -> SimpleNamespace:
+    """Fake session; records commits and staged outbox rows in ``calls``."""
+
     async def commit():
         calls.append("commit")
 
+    def add(row):
+        calls.append(f"stage:{row.topic}")
+
     return SimpleNamespace(
+        add=add,
+        execute=AsyncMock(),
         flush=AsyncMock(),
         commit=AsyncMock(side_effect=commit),
         rollback=AsyncMock(),
@@ -127,7 +134,8 @@ async def test_status_change_emits_event_after_commit(events, status_repos):
         actor,
     )
 
-    assert calls == ["commit", "publish"]
+    # Outbox row staged in the transaction; sent after it; then marked sent.
+    assert calls == ["stage:task_event", "commit", "publish", "commit"]
     [event] = sent
     assert event.type == TaskEventType.STATUS_CHANGED
     assert (event.actor_id, event.task_id, event.project_id) == (
@@ -200,7 +208,14 @@ async def test_assign_emits_event_after_commit(events, assign_repos, enqueue_cal
     )
 
     # The notification job is queued only after the commit (S5-09)
-    assert calls == ["commit", "publish", "enqueue"]
+    assert calls == [
+        "stage:assignment_notification",
+        "stage:task_event",
+        "commit",
+        "publish",
+        "enqueue",
+        "commit",
+    ]
     assert enqueue_calls == [assign_repos.history_id]
     assert queued_flag is True
     [event] = sent
@@ -272,6 +287,58 @@ async def test_publish_failure_does_not_fail_the_request(
 
     assert result is task
     assert "not published" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_unsent_event_stays_in_the_outbox(status_repos, monkeypatch):
+    """Redis down: the event is committed in the outbox and not marked sent,
+    so the relay sends it later instead of it being lost."""
+
+    async def redis_down(_event):
+        return False
+
+    monkeypatch.setattr(task_service, "publish_task_event", redis_down)
+    task = _task(TaskStatus.TODO)
+    status_repos(task)
+    calls: list[str] = []
+    db = _db(calls)
+
+    await TaskService.update_task_status(
+        db, task.id, TaskStatusUpdate(status=TaskStatusValue.IN_PROGRESS), _actor()
+    )
+
+    assert calls == ["stage:task_event", "commit"]
+    db.execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_unqueued_notification_stays_in_the_outbox(
+    events, assign_repos, monkeypatch
+):
+    """Broker down: only the sent event is marked; the notification row waits."""
+    _sent, calls = events
+
+    async def broker_down(_history_id):
+        calls.append("enqueue")
+        return False
+
+    monkeypatch.setattr(task_service, "enqueue_assignment_notification", broker_down)
+    marked: list[list[uuid.UUID]] = []
+
+    async def fake_mark_sent(_db, ids):
+        marked.append(list(ids))
+
+    monkeypatch.setattr(task_service, "mark_sent", fake_mark_sent)
+    task = _task(TaskStatus.TODO)
+    assign_repos(task)
+
+    *_, queued_flag = await TaskService.assign_task(
+        _db(calls), task.id, TaskAssignRequest(assignee_id=uuid.uuid4()), _actor()
+    )
+
+    assert queued_flag is False
+    [event] = _sent
+    assert marked == [[event.event_id]]
 
 
 @pytest.mark.asyncio

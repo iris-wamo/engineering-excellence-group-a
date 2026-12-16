@@ -44,6 +44,11 @@ celery_app.conf.update(
     # Celery Beat (S5-10). Run exactly ONE beat process: each beat enqueues
     # every entry on its own, so two beats double every run.
     beat_schedule={
+        "relay-outbox": {
+            "task": "taskflow.relay_outbox",
+            "schedule": settings.OUTBOX_RELAY_INTERVAL_SECONDS,
+            "options": {"expires": settings.OUTBOX_RELAY_INTERVAL_SECONDS},
+        },
         "send-unread-reminders": {
             "task": "taskflow.send_unread_reminders",
             "schedule": settings.UNREAD_REMINDER_INTERVAL_SECONDS,

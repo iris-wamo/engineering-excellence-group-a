@@ -23,6 +23,12 @@ from app.core.exceptions import (
     StatusChangeForbiddenError,
     TaskNotFoundError,
 )
+from app.db.transaction import transaction
+from app.events.outbox import (
+    mark_sent,
+    stage_assignment_notification,
+    stage_task_event,
+)
 from app.events.publisher import publish_task_event
 from app.events.schemas import TaskEvent, TaskEventData, TaskEventType
 from app.models.activity_log import ActivityLog
@@ -211,10 +217,8 @@ class TaskService:
         if assignee_id is not None:
             await _ensure_assignee_in_project(db, payload.project_id, assignee_id)
 
-        # Strip timezone info to match DB column type (TIMESTAMP WITHOUT TIME ZONE)
+        # Stored as timestamptz: an offset is converted to UTC, not dropped.
         deadline = payload.deadline
-        if deadline is not None and deadline.tzinfo is not None:
-            deadline = deadline.replace(tzinfo=None)
 
         return await TaskRepository.create(
             db,
@@ -352,72 +356,60 @@ class TaskService:
         # Business rule lives in the workflow; API layer translates domain errors.
         TaskStatusWorkflow.validate(prev_status, target_status)
 
-        now = datetime.now(UTC).replace(tzinfo=None)
+        now = datetime.now(UTC)
         actor_id = actor.id
 
         # ---- Single transaction boundary ---------------------------------
-        # Everything below commits together or not at all.
+        # The status change, its history, the activity log and the outbox row
+        # for the event commit together or not at all.
         try:
-            # 1. Task status update (staged, not committed)
-            TaskRepository.stage_update_status(db, task, target_status)
+            async with transaction(db):
+                TaskRepository.stage_update_status(db, task, target_status)
+                TaskRepository.add_status_history(
+                    db,
+                    task_id=task.id,
+                    previous_status=prev_status,
+                    new_status=target_status,
+                    changed_by_id=actor_id,
+                    created_at=now,
+                )
+                activity_details: dict[str, Any] = {
+                    "previous_status": prev_status.value,
+                    "new_status": target_status.value,
+                }
+                if payload.comment:
+                    activity_details["comment"] = payload.comment
+                ActivityLogRepository.stage_create(
+                    db,
+                    task_id=task.id,
+                    actor_id=actor_id,
+                    action="task.status_changed",
+                    details=activity_details,
+                    created_at=now,
+                )
+                # Flush first: it surfaces DB errors (and a concurrent update)
+                # before COMMIT, and bumps task.revision for the event.
+                await db.flush()
+                event = TaskEvent(
+                    type=TaskEventType.STATUS_CHANGED,
+                    actor_id=actor_id,
+                    task_id=task.id,
+                    project_id=task.project_id,
+                    task_revision=task.revision,
+                    data=TaskEventData(
+                        from_status=_STATUS_TO_API[prev_status],
+                        to_status=_STATUS_TO_API[target_status],
+                        comment=payload.comment,
+                    ),
+                )
+                stage_task_event(db, event)
+        except StaleDataError as exc:
+            raise ConcurrentTaskUpdateError() from exc
 
-            # 2. Status history (staged, not committed)
-            TaskRepository.add_status_history(
-                db,
-                task_id=task.id,
-                previous_status=prev_status,
-                new_status=target_status,
-                changed_by_id=actor_id,
-                created_at=now,
-            )
-
-            # 3. Activity log (staged, not committed)
-            activity_details: dict[str, Any] = {
-                "previous_status": prev_status.value,
-                "new_status": target_status.value,
-            }
-            if payload.comment:
-                activity_details["comment"] = payload.comment
-
-            ActivityLogRepository.stage_create(
-                db,
-                task_id=task.id,
-                actor_id=actor_id,
-                action="task.status_changed",
-                details=activity_details,
-                created_at=now,
-            )
-
-            # Surface any DB-level error before COMMIT so it is rolled back
-            await db.flush()
-
-            # All three writes succeeded -> COMMIT atomically
-            await db.commit()
-            committed_at = datetime.now(UTC)
-        except Exception as exc:
-            # Any failure (validation-agnostic writes, flush, commit) -> undo all
-            await db.rollback()
-            if isinstance(exc, StaleDataError):
-                raise ConcurrentTaskUpdateError() from exc
-            raise
-
-        # Transaction already committed: load the persisted row
+        # Committed. Send now; if Redis is down the outbox relay sends it later.
         await db.refresh(task)
-        await publish_task_event(
-            TaskEvent(
-                type=TaskEventType.STATUS_CHANGED,
-                actor_id=actor_id,
-                task_id=task.id,
-                project_id=task.project_id,
-                task_revision=task.revision,
-                occurred_at=committed_at,
-                data=TaskEventData(
-                    from_status=_STATUS_TO_API[prev_status],
-                    to_status=_STATUS_TO_API[target_status],
-                    comment=payload.comment,
-                ),
-            )
-        )
+        if await publish_task_event(event):
+            await mark_sent(db, [event.event_id])
         return task
 
     @staticmethod
@@ -476,7 +468,7 @@ class TaskService:
         )
         assigned_by_user = actor
 
-        now = datetime.now(UTC).replace(tzinfo=None)
+        now = datetime.now(UTC)
         prev_assignee_id = task.assigned_to
         prev_status = task.status
         target_status = (
@@ -489,101 +481,96 @@ class TaskService:
             TaskStatusWorkflow.validate(prev_status, target_status)
 
         try:
-            # Step 1: Stage task assignee/status update via Repository
-            TaskRepository.stage_task_assignment(
-                db,
-                task,
-                assignee_id=payload.assignee_id,
-                assigned_by_id=assigned_by_user.id,
-                new_status=target_status if status_changed else None,
-                now=now,
-            )
-
-            if simulate_failure and simulate_failure_step == 1:
-                raise SimulatedAssignmentFailureError(
-                    "Simulated failure at Step 1 (Task Update)"
+            async with transaction(db):
+                # Step 1: Stage task assignee/status update via Repository
+                TaskRepository.stage_task_assignment(
+                    db,
+                    task,
+                    assignee_id=payload.assignee_id,
+                    assigned_by_id=assigned_by_user.id,
+                    new_status=target_status if status_changed else None,
+                    now=now,
                 )
 
-            # Step 2: Stage assignment history record via Repository
-            assignment_history = TaskRepository.add_assignment_history(
-                db,
-                task_id=task.id,
-                previous_assignee_id=prev_assignee_id,
-                new_assignee_id=payload.assignee_id,
-                assigned_by_id=assigned_by_user.id,
-                created_at=now,
-            )
+                if simulate_failure and simulate_failure_step == 1:
+                    raise SimulatedAssignmentFailureError(
+                        "Simulated failure at Step 1 (Task Update)"
+                    )
 
-            if simulate_failure and simulate_failure_step == 2:
-                raise SimulatedAssignmentFailureError(
-                    "Simulated failure at Step 2 (Assignment History)"
-                )
-
-            # Step 3: Stage status history record via Repository (if status changed)
-            status_history: TaskStatusHistory | None = None
-            if status_changed:
-                status_history = TaskRepository.add_status_history(
+                # Step 2: Stage assignment history record via Repository
+                assignment_history = TaskRepository.add_assignment_history(
                     db,
                     task_id=task.id,
-                    previous_status=prev_status,
-                    new_status=target_status,
-                    changed_by_id=assigned_by_user.id,
+                    previous_assignee_id=prev_assignee_id,
+                    new_assignee_id=payload.assignee_id,
+                    assigned_by_id=assigned_by_user.id,
                     created_at=now,
                 )
 
-            if simulate_failure and simulate_failure_step == 3:
-                raise SimulatedAssignmentFailureError(
-                    "Simulated failure at Step 3 (Status History)"
+                if simulate_failure and simulate_failure_step == 2:
+                    raise SimulatedAssignmentFailureError(
+                        "Simulated failure at Step 2 (Assignment History)"
+                    )
+
+                # Step 3: Stage status history record via Repository (if status changed)
+                status_history: TaskStatusHistory | None = None
+                if status_changed:
+                    status_history = TaskRepository.add_status_history(
+                        db,
+                        task_id=task.id,
+                        previous_status=prev_status,
+                        new_status=target_status,
+                        changed_by_id=assigned_by_user.id,
+                        created_at=now,
+                    )
+
+                if simulate_failure and simulate_failure_step == 3:
+                    raise SimulatedAssignmentFailureError(
+                        "Simulated failure at Step 3 (Status History)"
+                    )
+
+                # Step 4: Stage activity log record via Repository
+                activity_details: dict[str, Any] = {
+                    "previous_assignee_id": str(prev_assignee_id)
+                    if prev_assignee_id
+                    else None,
+                    "new_assignee_id": str(payload.assignee_id),
+                    "assigned_by_name": assigned_by_user.name,
+                    "new_assignee_name": new_assignee.name,
+                }
+                if payload.comment:
+                    activity_details["comment"] = payload.comment
+                if status_changed:
+                    activity_details["status_transition"] = (
+                        f"{prev_status.value} -> {target_status.value}"
+                    )
+
+                activity_log = ActivityLogRepository.stage_create(
+                    db,
+                    task_id=task.id,
+                    actor_id=assigned_by_user.id,
+                    action="task.assigned",
+                    details=activity_details,
+                    created_at=now,
                 )
 
-            # Step 4: Stage activity log record via Repository
-            activity_details: dict[str, Any] = {
-                "previous_assignee_id": str(prev_assignee_id)
-                if prev_assignee_id
-                else None,
-                "new_assignee_id": str(payload.assignee_id),
-                "assigned_by_name": assigned_by_user.name,
-                "new_assignee_name": new_assignee.name,
-            }
-            if payload.comment:
-                activity_details["comment"] = payload.comment
-            if status_changed:
-                activity_details["status_transition"] = (
-                    f"{prev_status.value} -> {target_status.value}"
+                if simulate_failure and simulate_failure_step == 4:
+                    raise SimulatedAssignmentFailureError(
+                        "Simulated failure at Step 4 (Activity Log)"
+                    )
+
+                # Flush first: it bumps task.revision for the event and gives
+                # the assignment history its id for the notification job.
+                await db.flush()
+                notification_row = stage_assignment_notification(
+                    db, assignment_history.id
                 )
-
-            activity_log = ActivityLogRepository.stage_create(
-                db,
-                task_id=task.id,
-                actor_id=assigned_by_user.id,
-                action="task.assigned",
-                details=activity_details,
-                created_at=now,
-            )
-
-            if simulate_failure and simulate_failure_step == 4:
-                raise SimulatedAssignmentFailureError(
-                    "Simulated failure at Step 4 (Activity Log)"
-                )
-
-            # Atomically commit all staged records in transaction boundary
-            await db.commit()
-            committed_at = datetime.now(UTC)
-            await db.refresh(task)
-            await db.refresh(assignment_history)
-            if status_history:
-                await db.refresh(status_history)
-            await db.refresh(activity_log)
-
-            # committed; publishing never raises, so it can't trigger the rollback below
-            await publish_task_event(
-                TaskEvent(
+                event = TaskEvent(
                     type=TaskEventType.ASSIGNED,
                     actor_id=assigned_by_user.id,
                     task_id=task.id,
                     project_id=task.project_id,
                     task_revision=task.revision,
-                    occurred_at=committed_at,
                     data=TaskEventData(
                         assignee_id=payload.assignee_id,
                         from_status=_STATUS_TO_API[prev_status]
@@ -595,27 +582,35 @@ class TaskService:
                         comment=payload.comment,
                     ),
                 )
-            )
+                stage_task_event(db, event)
+        except StaleDataError as exc:
+            raise ConcurrentTaskUpdateError() from exc
 
-            # Committed: queue the notification job. Never raises, so it
-            # can't trigger the rollback below.
-            notification_queued = await enqueue_assignment_notification(
-                assignment_history.id
-            )
+        await db.refresh(task)
+        await db.refresh(assignment_history)
+        if status_history:
+            await db.refresh(status_history)
+        await db.refresh(activity_log)
 
-            return (
-                task,
-                assignment_history,
-                status_history,
-                activity_log,
-                notification_queued,
-            )
+        # Committed: send the event and queue the notification job now. Both
+        # never raise; whatever was not sent stays in the outbox for the relay.
+        sent: list[UUID] = []
+        if await publish_task_event(event):
+            sent.append(event.event_id)
+        notification_queued = await enqueue_assignment_notification(
+            assignment_history.id
+        )
+        if notification_queued:
+            sent.append(notification_row.id)
+        await mark_sent(db, sent)
 
-        except Exception as exc:
-            await db.rollback()
-            if isinstance(exc, StaleDataError):
-                raise ConcurrentTaskUpdateError() from exc
-            raise
+        return (
+            task,
+            assignment_history,
+            status_history,
+            activity_log,
+            notification_queued,
+        )
 
     @staticmethod
     async def get_task_history(

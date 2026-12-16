@@ -45,6 +45,15 @@ class Settings(BaseAppConfig):
     # job with a transient error so retries are reproducible. 0 = disabled.
     NOTIFICATION_FAIL_FIRST_N: int = Field(0, ge=0)
 
+    # Transactional outbox relay (#84), run by Celery Beat: resends task events
+    # and notification jobs the request could not send (Redis/broker down).
+    OUTBOX_RELAY_INTERVAL_SECONDS: float = Field(10, ge=1)
+    # Rows younger than this are left to the request that wrote them.
+    OUTBOX_RELAY_GRACE_SECONDS: int = Field(5, ge=0)
+    OUTBOX_RELAY_BATCH_SIZE: int = Field(100, ge=1, le=10_000)
+    # Sent rows are deleted after this long.
+    OUTBOX_RETENTION_HOURS: int = Field(24, ge=1)
+
     # Unread-notification reminders (S5-10), run by Celery Beat.
     # How often Beat enqueues the job (hourly; 60 for the demo).
     UNREAD_REMINDER_INTERVAL_SECONDS: float = Field(3600, ge=1)

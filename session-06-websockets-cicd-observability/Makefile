@@ -175,6 +175,18 @@ demo-notification:
 bench-assign:
 	uv run python -m scripts.bench_assign_latency
 
+.PHONY: dlq-list dlq-replay dlq-purge
+
+# #84: jobs that failed for good (see docs/s5-09-assignment-notification.md §7)
+dlq-list:
+	uv run python -m app.worker.dead_letter list
+
+dlq-replay:
+	uv run python -m app.worker.dead_letter replay --count $(or $(DLQ_COUNT),10)
+
+dlq-purge:
+	uv run python -m app.worker.dead_letter purge
+
 .PHONY: celery-beat demo-reminders
 
 # S5-10: the scheduler. Run exactly one (see docs/s5-10-unread-reminders.md).
