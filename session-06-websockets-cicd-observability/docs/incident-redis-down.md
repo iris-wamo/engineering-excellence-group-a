@@ -225,13 +225,36 @@ mostly green while still dropping events and notifications.
 | # | Change | Effect on a repeat |
 | --- | --- | --- |
 | 1 | Counters `taskflow_task_events_publish_failed_total` and `taskflow_notifications_enqueue_failed_total` (increment where the code already logs), plus an alert `increase(...[5m]) > 0`, warning, no `for` | user-impact alert within one scrape (15–30 s) instead of 60–90 s, and it also catches partial outages |
-| 2 | Transactional outbox for notifications and task events: write them in the same DB transaction, a relay publishes to Redis | an outage delays notifications and events instead of losing them |
+| 2 | **Done in #84.** Transactional outbox for notifications and task events: write them in the same DB transaction, a relay publishes to Redis ([outbox.md](outbox.md)) | an outage delays notifications and events instead of losing them |
 | 3 | Fire-and-forget tasks (`ignore_result=True`, or no result backend in the API) | removes the 591-line retry storm and the false CRITICAL |
 | 4 | Rate-limit the per-request Redis warnings (one line per dependency per 30 s with a count) | the important lines stay readable |
 | 5 | Worker broker metric (`celery_worker_broker_connected` gauge from the consumer's connection events) and alert on it | `TaskflowWorkerDown` covers "alive but cut off" |
 | 6 | Short circuit breaker around Redis in the request path after the first failure | the paused case stops adding 1.5–2 s to every write |
 | 7 | Redis with persistence and a replica (Sentinel or a managed service) | fewer outages in the first place |
 | 8 | WebSocket clients resync (S6-06) on a server "degraded" message, or the server closes sockets when the fan-out subscriber is down | stale boards repair themselves |
+
+### Since this incident: the transactional outbox (#84)
+
+The runs above were recorded before #84. With the outbox, a status change or
+assignment during a Redis outage still commits and still answers 200, and its
+task event and notification job are saved in `outbox_event` in the same
+transaction. When Redis is back, the Beat relay (every 10 s) sends them, so they
+arrive late instead of never.
+
+Measured with the same script after #84 (`evidence/redis-stop-with-outbox/`,
+baseline 20 s, Redis stopped 30 s, recovery 45 s):
+
+| | Before #84 (`redis-stop`) | With the outbox |
+| --- | --- | --- |
+| Outage actions answered 200 | 34 + 34 | 9 + 9 |
+| Delivered live during the outage | 0 | 0 (Pub/Sub needs Redis) |
+| Notifications that never arrived | 34 | **0**: 32 sent during recovery = 23 new + 9 held |
+| Task events that never reached WebSocket clients | 68 | **0**: 64 sent during recovery = 46 new + 18 held |
+| Relay after Redis returned | – | `outbox relay sent=27 failed=0` (9 notifications + 18 events) |
+
+`notification_queued` in the assign response is still `false` during the
+outage; it now means "not queued yet", not "lost". Details:
+[outbox.md](outbox.md).
 
 ## Evidence
 
@@ -243,4 +266,5 @@ mostly green while still dropping events and notifications.
 | `evidence/redis-stop/worker-log-excerpt.txt` | broker lost, reconnect, first job after recovery |
 | `evidence/redis-stop/trace-excerpt.txt` | the same request traced before and during the outage |
 | `evidence/redis-pause/*` | the same for the pause variant |
+| `evidence/redis-stop-with-outbox/*` | a shorter stop run after #84: summary, timeline and the relay line that sent the held rows |
 | `screenshots/` | dashboard before/during/after, Prometheus alert firing, Jaeger trace (added from the compose run) |

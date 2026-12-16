@@ -100,7 +100,7 @@ a restarted consumer catch up. A message broker like Kafka or RabbitMQ also work
 
 Note: even with Streams, S5-05 publishes after the commit, so an event can still
 be lost if the API crashes between the commit and the publish. The outbox
-pattern fixes that.
+pattern fixes that; Session 6 adds it in #84 (see `../outbox.md`).
 
 ## Tests
 

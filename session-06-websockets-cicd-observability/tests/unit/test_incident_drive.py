@@ -1,6 +1,58 @@
 from __future__ import annotations
 
-from scripts.incident_drive import Run, summarize
+import uuid
+from typing import Any
+
+import pytest
+
+from scripts.incident_drive import TASK_BATCH, Run, Seed, summarize
+
+
+class _FakeSession:
+    """Stands in for an AsyncSession: gives each added row an id, counts commits."""
+
+    def __init__(self, inserted: list[int]) -> None:
+        self.inserted = inserted
+
+    async def __aenter__(self) -> _FakeSession:
+        return self
+
+    async def __aexit__(self, *_exc: Any) -> None:
+        return None
+
+    def add_all(self, rows: list[Any]) -> None:
+        for row in rows:
+            row.id = uuid.uuid4()
+        self.inserted.append(len(rows))
+
+    async def commit(self) -> None:
+        return None
+
+
+def _seed(inserted: list[int]) -> Seed:
+    return Seed(
+        project_id=uuid.uuid4(),
+        owner_id=uuid.uuid4(),
+        owner_token="token",
+        member_id=uuid.uuid4(),
+        engine=None,  # type: ignore[arg-type]
+        factory=lambda: _FakeSession(inserted),  # type: ignore[arg-type]
+        label="test",
+    )
+
+
+@pytest.mark.asyncio
+async def test_tasks_are_created_in_batches_as_the_run_needs_them():
+    inserted: list[int] = []
+    seed = _seed(inserted)
+
+    ids = [await seed.next_task() for _ in range(TASK_BATCH + 1)]
+
+    # One task per round, never reused, and only two batches for 51 rounds
+    # (an open-ended run must not insert everything up front)
+    assert len(set(ids)) == TASK_BATCH + 1
+    assert inserted == [TASK_BATCH, TASK_BATCH]
+    assert seed.created == 2 * TASK_BATCH
 
 
 def _tick(t: float, phase: str, healthy: bool) -> dict:

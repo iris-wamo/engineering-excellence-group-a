@@ -3,20 +3,30 @@
 from __future__ import annotations
 
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
-from celery import Task
 from celery.utils.log import get_task_logger
 from pydantic import BaseModel, ValidationError
 from redis import Redis
+from redis.asyncio import Redis as AsyncRedis
 from redis.exceptions import RedisError
 from sqlalchemy import text
 from sqlalchemy.exc import InterfaceError, OperationalError
 
 from app.core.config import settings
 from app.core.locks import RedisLock
+from app.events.outbox import (
+    TOPIC_ASSIGNMENT_NOTIFICATION,
+    TOPIC_TASK_EVENT,
+    RelaySummary,
+    Sender,
+    relay_unsent,
+)
+from app.events.publisher import publish_task_event
+from app.events.schemas import TaskEvent
+from app.models.outbox_event import OutboxEvent
 from app.services.notification_service import (
     PermanentNotificationError,
     TransientNotificationError,
@@ -25,6 +35,7 @@ from app.services.notification_service import (
 from app.services.reminder_service import ReminderConfig, run_unread_reminders
 from app.worker.celery_app import celery_app
 from app.worker.db import WorkerSessionLocal, run_async
+from app.worker.dead_letter import DeadLetterTask
 
 logger = get_task_logger(__name__)
 
@@ -66,15 +77,18 @@ class AssignmentNotificationJob(BaseModel):
 
 @celery_app.task(
     bind=True,
+    base=DeadLetterTask,
     name="taskflow.send_assignment_notification",
     autoretry_for=TRANSIENT_ERRORS,
+    # After the last retry the job goes to the dead-letter list (on_failure).
+    retried_errors=TRANSIENT_ERRORS,
     retry_backoff=True,  # 1s, 2s, 4s, 8s, 16s ...
     retry_backoff_max=60,
     retry_jitter=True,  # random delay in [0, backoff] so retries don't stampede
     max_retries=5,  # 1 attempt + 5 retries, then FAILURE
 )
 def send_assignment_notification(
-    self: Task, assignment_history_id: str
+    self: DeadLetterTask, assignment_history_id: str
 ) -> dict[str, Any]:
     """Write the notification for one assignment. Idempotent per history id."""
     attempt = self.request.retries + 1
@@ -86,6 +100,7 @@ def send_assignment_notification(
             assignment_history_id,
             exc.errors(include_url=False),
         )
+        self.dead_letter("permanent", f"invalid job arguments: {exc.errors()}")
         return _result("skipped", assignment_history_id, attempt, reason="invalid")
 
     logger.info(
@@ -120,6 +135,7 @@ def send_assignment_notification(
             assignment_history_id,
             exc,
         )
+        self.dead_letter("permanent", exc)
         return _result("skipped", assignment_history_id, attempt, reason=str(exc))
 
     logger.info(
@@ -156,8 +172,8 @@ UNREAD_REMINDERS_LOCK_NAME = "unread_reminders"  # key: taskflow:lock:unread_rem
 
 
 def _utcnow() -> datetime:
-    """Naive UTC, matching the notification table. Patched in tests."""
-    return datetime.now(UTC).replace(tzinfo=None)
+    """Aware UTC. Patched in tests."""
+    return datetime.now(UTC)
 
 
 def lock_redis_client() -> Redis:
@@ -252,3 +268,55 @@ def send_unread_reminders() -> dict[str, Any]:
         }
     finally:
         client.close()
+
+
+def _outbox_senders(client: AsyncRedis) -> dict[str, Sender]:
+    from app.worker.dispatch import enqueue_assignment_notification
+
+    async def send_task_event(row: OutboxEvent) -> bool:
+        return await publish_task_event(TaskEvent.model_validate(row.payload), client)
+
+    async def send_notification(row: OutboxEvent) -> bool:
+        return await enqueue_assignment_notification(
+            UUID(row.payload["assignment_history_id"])
+        )
+
+    return {
+        TOPIC_TASK_EVENT: send_task_event,
+        TOPIC_ASSIGNMENT_NOTIFICATION: send_notification,
+    }
+
+
+async def _relay_outbox() -> RelaySummary:
+    client = AsyncRedis.from_url(
+        settings.REDIS_URL, socket_connect_timeout=2, socket_timeout=2
+    )
+    try:
+        return await relay_unsent(
+            WorkerSessionLocal,
+            _outbox_senders(client),
+            now=datetime.now(UTC),
+            grace=timedelta(seconds=settings.OUTBOX_RELAY_GRACE_SECONDS),
+            batch_size=settings.OUTBOX_RELAY_BATCH_SIZE,
+            retention=timedelta(hours=settings.OUTBOX_RETENTION_HOURS),
+        )
+    finally:
+        await client.aclose()
+
+
+@celery_app.task(name="taskflow.relay_outbox")
+def relay_outbox() -> dict[str, int]:
+    """Send outbox rows the API could not send. Overlap-safe (SKIP LOCKED).
+
+    No autoretry: Beat runs it again in OUTBOX_RELAY_INTERVAL_SECONDS, and
+    unsent rows simply wait for that run.
+    """
+    summary = run_async(_relay_outbox())
+    if summary.sent or summary.failed:
+        logger.info(
+            "outbox relay sent=%d failed=%d purged=%d",
+            summary.sent,
+            summary.failed,
+            summary.purged,
+        )
+    return summary.as_dict()

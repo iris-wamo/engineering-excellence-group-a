@@ -30,6 +30,7 @@ dependencies = [
     "opentelemetry-instrumentation-fastapi>=0.67b1",
     "opentelemetry-instrumentation-sqlalchemy>=0.67b1",
     "opentelemetry-instrumentation-redis>=0.67b1",
+    "opentelemetry-instrumentation-celery>=0.67b1",
 ]
 
 [tool.uv.sources]

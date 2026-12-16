@@ -175,6 +175,18 @@ demo-notification:
 bench-assign:
 	uv run python -m scripts.bench_assign_latency
 
+.PHONY: dlq-list dlq-replay dlq-purge
+
+# #84: jobs that failed for good (see docs/s5-09-assignment-notification.md §7)
+dlq-list:
+	uv run python -m app.worker.dead_letter list
+
+dlq-replay:
+	uv run python -m app.worker.dead_letter replay --count $(or $(DLQ_COUNT),10)
+
+dlq-purge:
+	uv run python -m app.worker.dead_letter purge
+
 .PHONY: celery-beat demo-reminders
 
 # S5-10: the scheduler. Run exactly one (see docs/s5-10-unread-reminders.md).
@@ -214,6 +226,8 @@ slo-load:
 .PHONY: incident-redis-down incident-restore incident-status incident-drive incident-run
 
 INCIDENT_MODE ?= stop
+# Seconds incident-restore waits for Redis to report healthy before failing
+INCIDENT_RESTORE_TIMEOUT ?= 60
 INCIDENT_MAKE = $(MAKE) --no-print-directory
 INCIDENT_OUT ?= demos/09-redis-incident/evidence/run-$(shell date +%Y%m%d-%H%M%S)
 
@@ -229,7 +243,13 @@ incident-restore:
 	@date -u +"%Y-%m-%dT%H:%M:%SZ mitigation: restore redis"
 	-docker compose unpause redis 2>/dev/null
 	docker compose start redis
-	@until [ "$$(docker inspect -f '{{.State.Health.Status}}' $$(docker compose ps -q redis))" = "healthy" ]; do sleep 1; done
+	@for i in $$(seq 1 $(INCIDENT_RESTORE_TIMEOUT)); do \
+		[ "$$(docker inspect -f '{{.State.Health.Status}}' $$(docker compose ps -q redis))" = "healthy" ] && break; \
+		if [ $$i -eq $(INCIDENT_RESTORE_TIMEOUT) ]; then \
+			echo "redis not healthy after $(INCIDENT_RESTORE_TIMEOUT)s: see docker compose logs redis"; exit 1; \
+		fi; \
+		sleep 1; \
+	done
 	@date -u +"%Y-%m-%dT%H:%M:%SZ redis healthy"
 	$(MAKE) incident-status
 

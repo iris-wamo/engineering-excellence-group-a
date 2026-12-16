@@ -15,6 +15,17 @@ class Settings(BaseAppConfig):
     DATABASE_URL: str | None = None
     TEST_DATABASE_URL: str | None = None
 
+    # API connection pool (app/db/database.py). Workers use NullPool instead.
+    DB_POOL_SIZE: int = Field(5, ge=1)
+    DB_MAX_OVERFLOW: int = Field(10, ge=0)
+    # Seconds to wait for a free pooled connection before failing the request.
+    DB_POOL_TIMEOUT_SECONDS: float = Field(10, gt=0)
+    # Reopen connections older than this, before a proxy or firewall drops them.
+    DB_POOL_RECYCLE_SECONDS: int = Field(1800, ge=-1)
+    # Server-side cap on any single statement, so one slow query cannot hold a
+    # connection (and a request) forever. 0 disables it.
+    DB_STATEMENT_TIMEOUT_MS: int = Field(10_000, ge=0)
+
     REDIS_URL: str = "redis://localhost:6379/0"
 
     # Celery: broker and result backend use separate Redis logical databases
@@ -33,6 +44,15 @@ class Settings(BaseAppConfig):
     # Assignment notification job (S5-09). Fail the first N attempts of every
     # job with a transient error so retries are reproducible. 0 = disabled.
     NOTIFICATION_FAIL_FIRST_N: int = Field(0, ge=0)
+
+    # Transactional outbox relay (#84), run by Celery Beat: resends task events
+    # and notification jobs the request could not send (Redis/broker down).
+    OUTBOX_RELAY_INTERVAL_SECONDS: float = Field(10, ge=1)
+    # Rows younger than this are left to the request that wrote them.
+    OUTBOX_RELAY_GRACE_SECONDS: int = Field(5, ge=0)
+    OUTBOX_RELAY_BATCH_SIZE: int = Field(100, ge=1, le=10_000)
+    # Sent rows are deleted after this long.
+    OUTBOX_RETENTION_HOURS: int = Field(24, ge=1)
 
     # Unread-notification reminders (S5-10), run by Celery Beat.
     # How often Beat enqueues the job (hourly; 60 for the demo).

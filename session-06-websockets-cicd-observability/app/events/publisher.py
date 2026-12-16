@@ -25,9 +25,14 @@ def bind_redis(client: Redis | None) -> None:
     _redis = client
 
 
-async def publish_task_event(event: TaskEvent) -> bool:
-    """Call only after the DB commit succeeded. Returns False if the event was lost."""
-    if _redis is None:
+async def publish_task_event(event: TaskEvent, client: Redis | None = None) -> bool:
+    """Call only after the DB commit succeeded. Returns False if not published.
+
+    ``client`` defaults to the API's shared client; the outbox relay in the
+    worker passes its own.
+    """
+    redis = client if client is not None else _redis
+    if redis is None:
         logger.warning(
             "event %s %s not published: no Redis client", event.type, event.event_id
         )
@@ -36,13 +41,13 @@ async def publish_task_event(event: TaskEvent) -> bool:
         async with asyncio.timeout(PUBLISH_TIMEOUT_SECONDS):
             payload = event.model_dump_json()
             # stream: durable, for consumer groups; channel: fire-and-forget
-            await _redis.xadd(
+            await redis.xadd(
                 TASK_EVENTS_STREAM,
                 {"event": payload},
                 maxlen=STREAM_MAXLEN,
                 approximate=True,
             )
-            await _redis.publish(TASK_EVENTS_CHANNEL, payload)
+            await redis.publish(TASK_EVENTS_CHANNEL, payload)
     except Exception as exc:
         logger.warning("event %s %s not published: %r", event.type, event.event_id, exc)
         return False

@@ -7,7 +7,8 @@ stopped) and `redis-pause/` (Redis frozen).
 ## Setup
 
 ```bash
-cp .env.example .env              # first time; set JWT_SECRET_KEY, FLOWER_BASIC_AUTH, GRAFANA_ADMIN_PASSWORD
+cp .env.example .env              # first time; set JWT_SECRET_KEY, FLOWER_BASIC_AUTH, GRAFANA_ADMIN_PASSWORD,
+                                  # and WEBSOCKET_ALLOWED_ORIGINS=http://localhost:3000 (the script's WebSocket origin)
 make obs-up                       # terminal 1: app, worker, Redis, Prometheus, Grafana, Jaeger
 make migrate                      # terminal 2
 ```
@@ -32,8 +33,14 @@ Or step by step:
 make incident-drive                       # terminal 2: one JSON line per user action round
 make incident-redis-down                  # terminal 3: inject the fault
 make incident-status                      # readiness 503, failing: ["redis"]
-make incident-restore                     # mitigation, waits for Redis healthy
+make incident-restore                     # mitigation, waits up to 60 s for Redis healthy
 ```
+
+`incident-drive` runs until you stop it (Ctrl+C). Both modes write to the
+database in `.env` and leave their data behind: two users
+(`incident_owner_*`, `incident_member_*`), one project (`incident-*`) and one
+task per round, created 50 at a time as the run needs them. Use a local
+database, not a shared one.
 
 ## What to look at
 

@@ -140,13 +140,14 @@ API and service tests:
 
 ## 6. Known limitations
 
-- **Dual write.** Commit and enqueue are two systems. If the process dies between
-  them, or the broker stays down past Celery's publish retries, the job is lost. The
-  full fix is a **transactional outbox**: write an `outbox` row in the same
-  transaction, and a relay publishes it. That is out of scope here.
+- **Dual write (fixed in #84).** Commit and enqueue are two systems, so the job
+  used to be lost if the process died between them or the broker stayed down.
+  The job is now also written to the transactional outbox in the same
+  transaction, and a relay queues it if the request could not; see
+  [outbox.md](outbox.md).
 - **Exhausted retries.** After 6 attempts the job is `FAILURE` and the notification
-  is not written. It is visible in the worker log (and in Flower from S5-11). A
-  dead-letter queue or sweeper would be the next step.
+  is not written. Since #84 the job is also kept in the dead-letter list (see
+  section 7) and can be re-queued once the cause is fixed.
 - **Jitter can produce 0 s.** `retry_jitter` picks a random delay in `[0, backoff]`,
   so a log line like `Retry in 0s` is expected and spreads retries out.
 - **Reassignment race.** If a task is reassigned before the first job runs, both
@@ -155,3 +156,33 @@ API and service tests:
   from the default executor retrying in the background. That is bounded by Celery's
   publish retry policy, but a long outage under heavy load can fill the executor.
   Requests then wait the full 0.5 s cap.
+
+## 7. Dead-letter list (#84)
+
+A job that will not succeed on its own is stored in the Redis list
+`taskflow:dlq:jobs` (newest first, capped at 10,000) instead of disappearing:
+
+| Reason | When |
+| --- | --- |
+| `retries_exhausted` | A transient error (DB or broker down) outlasted all 6 attempts |
+| `permanent` | The task, assignee or history row no longer exists, or the job arguments are invalid |
+| `error` | An unexpected exception (a bug) |
+
+Each entry keeps the task name, arguments, error, attempt count and time.
+Storing it never raises: if Redis is down too, the full entry is still in the
+worker's error log. It is Redis, not a SQL table, because the failure being
+recorded is often the database itself.
+
+```bash
+make dlq-list               # what failed and why
+make dlq-replay DLQ_COUNT=10  # re-queue the oldest 10 once the cause is fixed
+make dlq-purge              # drop everything (e.g. after a test run)
+```
+
+Replay removes an entry only after the broker accepted the job, so it is safe
+to run during a broker outage. The job is idempotent, so replaying one whose
+notification was in fact written produces `duplicate`, not a second row.
+
+Code: `app/worker/dead_letter.py` (the `DeadLetterTask` base class records the
+final failure in `on_failure`). Tests: `tests/unit/test_dead_letter.py` and the
+dead-letter assertions in `tests/integration/test_assignment_notification_job.py`.
