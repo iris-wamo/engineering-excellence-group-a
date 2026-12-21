@@ -28,7 +28,7 @@ configure_logging(service="api", level=settings.LOG_LEVEL)
 app = FastAPI(
     title="TaskFlow API",
     description="Internal Team Work Management Backend — Session 6: WebSockets, CI/CD & Observability",
-    version="0.6.0",
+    version="0.7.0",
     lifespan=redis_lifespan,
 )
 
