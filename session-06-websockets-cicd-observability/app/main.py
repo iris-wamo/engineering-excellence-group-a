@@ -1,4 +1,5 @@
 from fastapi import FastAPI
+from fastapi.responses import RedirectResponse
 from taskflow_shared.logging import RequestIDMiddleware
 
 from app.api.v1.routes.auth import router as auth_router
@@ -28,7 +29,7 @@ configure_logging(service="api", level=settings.LOG_LEVEL)
 app = FastAPI(
     title="TaskFlow API",
     description="Internal Team Work Management Backend — Session 6: WebSockets, CI/CD & Observability",
-    version="0.7.0",
+    version="0.7.1",
     lifespan=redis_lifespan,
 )
 
@@ -45,6 +46,13 @@ app.include_router(projects_router)
 app.include_router(imports_router)
 app.include_router(websockets_router)
 app.include_router(metrics_router)
+
+
+@app.get("/", include_in_schema=False)
+async def root() -> RedirectResponse:
+    """Send visitors of the bare address (GitHub's "View deployment") to the API docs."""
+    return RedirectResponse(url=app.docs_url or "/docs")
+
 
 configure_tracer_provider(
     settings.TRACING_SERVICE_NAME, app.version, settings.TRACING_EXPORTER

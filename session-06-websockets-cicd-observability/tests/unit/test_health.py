@@ -107,6 +107,14 @@ async def test_version_says_unknown_when_run_from_source(client, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_root_redirects_to_api_docs(client):
+    response = await client.get("/")
+
+    assert response.status_code == 307
+    assert response.headers["location"] == "/docs"
+
+
+@pytest.mark.asyncio
 async def test_ready_is_ok_when_all_dependencies_respond(client, monkeypatch):
     monkeypatch.setattr(health, "_check_postgres", _ok)
     monkeypatch.setattr(health, "_check_redis", _ok)
